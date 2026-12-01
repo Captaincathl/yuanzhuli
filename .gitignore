@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# 环境变量与密钥：永不入库
+.env
+.env.*
+!.env.example
+
+# 数据库与用户数据
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/uploads/*
+data/backups/*
+!data/uploads/.gitkeep
+!data/backups/.gitkeep
+
+# Node
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

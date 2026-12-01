@@ -1,0 +1,30 @@
+:root {
+  --bg: #14161a;
+  --panel: #1b1e24;
+  --border: #2a2f38;
+  --text: #e6e8ec;
+  --muted: #9aa3b2;
+  --accent: #4c8dff;
+
+  color-scheme: dark;
+  font-family: -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a.router-link-active {
+  color: var(--text);
+}
