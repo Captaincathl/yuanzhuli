@@ -11,18 +11,14 @@ from .api.auth import router as auth_router
 from .api.errors import app_error_handler, validation_error_handler
 from .api.resumes import router as resumes_router
 from .config import settings
-from .db import SessionLocal
 from .errors import AppError
 from .migrations import upgrade_head
-from .services import rubric
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     # 建表只走 Alembic：开发库和生产库是同一套迁移，升级路径从第一天就被走过。
     upgrade_head()
-    with SessionLocal() as db:
-        rubric.ensure_bundled(db)  # 内置评分口径就位；幂等，已有的版本不重写
     yield
 
 

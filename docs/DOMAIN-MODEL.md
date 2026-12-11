@@ -90,7 +90,6 @@ stateDiagram-v2
 | **I13** | 限流计数不落库，只活在单进程内存里 | 代码约束，无表可查 |
 | **I14** | 会话的 `scoring_version` 必须指向一个存在的评分版本；该版本 `active` 或 `retired` 才可被新会话引用 | 外键 + 应用层校验 |
 | **I15** | `rubric_anchors` 不可改、不可删（版本发布后），要改口径就新增版本 | 应用层只允许 INSERT |
-| **I16** | 同一时刻只有一个 `active` 评分版本；老版本转 `retired`，锚点不动 | 部分唯一索引 `WHERE status = 'active'` |
 
 ## 5. 枚举
 
@@ -193,8 +192,6 @@ CREATE TABLE rubric_versions (
   status     TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('draft','active','retired')),
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
--- 同时只有一个生效版本（I16）：否则「用哪把尺子」取决于查询顺序
-CREATE UNIQUE INDEX ux_rubric_version_active ON rubric_versions(status) WHERE status = 'active';
 
 CREATE TABLE rubric_anchors (
   version   TEXT NOT NULL REFERENCES rubric_versions(version) ON DELETE CASCADE,

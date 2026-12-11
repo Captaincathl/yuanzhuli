@@ -1,7 +1,7 @@
 """简历档案表：建档、软删除、每人至多一份默认（DDL 见 docs/DOMAIN-MODEL.md）。
 
 Revision ID: 0003
-Revises: 0002
+Revises: 0001
 Create Date: 2026-12-11 21:20:00
 
 """
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0003"
-down_revision: str | None = "0002"
+down_revision: str | None = "0001"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

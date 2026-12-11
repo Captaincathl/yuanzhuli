@@ -22,7 +22,7 @@
 - 默认规则：第一份自动成为默认；切换默认先清旧再置新（同一事务），且**不改 `updated_at`**（更新时间只指内容修改）；默认不能通过 PATCH 置空，只能把另一份设为默认；删掉默认那本时，把最近更新的另一本顶上来。
 - 复制：名称加「副本」，方向、`parsed`、加密原文一并复制，不继承默认标记；满 3 份时复制同样被上限拦住。
 - 敏感数据：本票不给 `parsed` 写入口（`raw_text_enc` 也没有），避免在脱敏/加密通路（03）之前开一条明文写 PII 的通道；03 会把解析、加密与逐项编辑接在这里。
-- API：`GET/POST /api/resumes`、`PATCH/DELETE /api/resumes/{id}`、`POST /api/resumes/{id}/copy`；列表返回 `{items, limit, count, default_id}`，前端不硬编码 3。错误统一走 `{code, message}` 信封（新增 `AppError` 基类，认证错误改为继承它，评分错误也归到同一基类）。
+- API：`GET/POST /api/resumes`、`PATCH/DELETE /api/resumes/{id}`、`POST /api/resumes/{id}/copy`；列表返回 `{items, limit, count, default_id}`，前端不硬编码 3。错误统一走 `{code, message}` 信封（新增 `AppError` 基类，认证错误改为继承它）。
 - 前端：`/resumes` 页（计数、上限横幅、列表、新建/编辑弹窗、复制、设默认、删除确认）；导航抽成 `SiteNav`，工作台「本场档案」显示真实默认简历与档案数，读取失败时不谎报「还没有档案」。
 - 明确推迟：删除时「有 N 场面试引用了它」需要会话表（06），本票只保证软删除后旧会话仍可打开；`POST /api/resumes/parse` 属 03；PRD 的「3 个简历卡片位」版式按本票验收项改成列表。
 

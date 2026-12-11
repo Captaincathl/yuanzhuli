@@ -6,9 +6,6 @@
 临时目录不用 tempfile.mkdtemp：Windows 沙箱给 mkdtemp 出来的目录一只只写
 OWNER RIGHTS 的 ACL，SQLite 建库文件会被拒（unable to open database file）。
 用 Path.mkdir 继承 .test-tmp/ 的 ACL 就正常。
-
-建表走 Alembic（`_schema`），不建在内存里、也不用 create_all：测试跑的必须是
-真实迁移链，否则「迁移写得对不对」永远没人验。
 """
 
 import atexit
@@ -33,8 +30,6 @@ atexit.register(shutil.rmtree, _RUN_DIR, ignore_errors=True)
 # 每条用例之后清空的业务表。按外键依赖排序：先子表后父表。
 _CLEANED_TABLES = (
     "resume_profiles",
-    "rubric_anchors",
-    "rubric_versions",
     "refresh_tokens",
     "login_codes",
     "identities",
