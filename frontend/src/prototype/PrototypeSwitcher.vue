@@ -3,9 +3,10 @@ defineProps<{
   current: string
   name: string
   tagline: string
+  view: 'pc' | 'mobile'
 }>()
 
-const emit = defineEmits<{ step: [delta: number] }>()
+const emit = defineEmits<{ step: [delta: number]; view: ['pc' | 'mobile'] }>()
 </script>
 
 <template>
@@ -17,7 +18,11 @@ const emit = defineEmits<{ step: [delta: number] }>()
       <span class="proto-tag">{{ tagline }}</span>
     </div>
     <button class="proto-arrow" type="button" aria-label="下一个方向" @click="emit('step', 1)">›</button>
-    <span class="proto-hint">← → 切换 · 仅原型</span>
+    <div class="proto-view">
+      <button type="button" :class="{ 'is-on': view === 'pc' }" @click="emit('view', 'pc')">PC</button>
+      <button type="button" :class="{ 'is-on': view === 'mobile' }" @click="emit('view', 'mobile')">手机</button>
+    </div>
+    <span class="proto-hint">← → 切换方向</span>
   </div>
 </template>
 
@@ -25,7 +30,7 @@ const emit = defineEmits<{ step: [delta: number] }>()
 .proto-bar {
   position: fixed;
   left: 50%;
-  bottom: 22px;
+  bottom: 8px;
   transform: translateX(-50%);
   z-index: 999;
   display: flex;
@@ -74,6 +79,24 @@ const emit = defineEmits<{ step: [delta: number] }>()
 .proto-tag {
   font-size: 12px;
   color: rgba(255, 255, 255, 0.55);
+}
+.proto-view {
+  display: flex;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.proto-view button {
+  padding: 4px 9px;
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.proto-view button.is-on {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
 }
 .proto-hint {
   font-size: 11px;

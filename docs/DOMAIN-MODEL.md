@@ -5,7 +5,7 @@
 
 ## 1. 上下文与聚合边界
 
-单上下文（无 `GLOSSARY-MAP.md`）。九个聚合：
+单上下文（无 `GLOSSARY-MAP.md`）。十个聚合：
 
 | 聚合 | 根实体 | 说明 |
 | --- | --- | --- |
@@ -14,6 +14,7 @@
 | 岗位档案 | `JobProfile` | 最多 10 个，软删除 |
 | **面试会话** | `InterviewSession` | **最重的聚合**，内含考核点、问答轮、复盘报告 |
 | 题库 | `Question` | 人工校对，全局共享，不属于任何用户 |
+| 评分口径 | `RubricVersion` | 版本化的评分锚点，全局共享；发布后只读 |
 | 练习记录 | `PracticeRecord` | 刷题的「会 / 不会」 |
 | 学习计划 | `StudyPlan` | 按天排布的题单 |
 | 额度 | `QuotaDay` | 按天计数，一人一行一天 |
@@ -41,6 +42,8 @@ erDiagram
     ASSESSMENT_POINT ||--o{ TURN : groups
     QUESTION ||--o{ PRACTICE_RECORD : answered_in
     STUDY_PLAN ||--o{ STUDY_PLAN_DAY : schedules
+    RUBRIC_VERSION ||--o{ RUBRIC_ANCHOR : defines
+    RUBRIC_VERSION ||--o{ INTERVIEW_SESSION : scores
 ```
 
 注意两条**故意不画**的线：
@@ -85,6 +88,8 @@ stateDiagram-v2
 | **I11** | 登出 / 删号 / 检测到令牌重放时，对应 refresh token 立即置 `revoked_at`；已签发的 access token 最多再活 30 分钟 | 轮换链 + 状态机 |
 | **I12** | 验证码一次性、5 分钟过期、连续 5 次失败作废；同一邮箱 60 秒内只发一次 | `login_codes` + 应用层 |
 | **I13** | 限流计数不落库，只活在单进程内存里 | 代码约束，无表可查 |
+| **I14** | 会话的 `scoring_version` 必须指向一个存在的评分版本；该版本 `active` 或 `retired` 才可被新会话引用 | 外键 + 应用层校验 |
+| **I15** | `rubric_anchors` 不可改、不可删（版本发布后），要改口径就新增版本 | 应用层只允许 INSERT |
 
 ## 5. 枚举
 
@@ -180,6 +185,22 @@ CREATE TABLE job_profiles (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- 评分口径：锚点在库里，不在 prompt 里。改口径 = 新增版本，旧版本只读
+CREATE TABLE rubric_versions (
+  version    TEXT PRIMARY KEY,              -- 'v1'
+  note       TEXT,
+  status     TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('draft','active','retired')),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE rubric_anchors (
+  version   TEXT NOT NULL REFERENCES rubric_versions(version) ON DELETE CASCADE,
+  dimension TEXT NOT NULL CHECK (dimension IN ('project_depth','technical','communication')),
+  score     INTEGER NOT NULL CHECK (score BETWEEN 1 AND 5),
+  anchor    TEXT NOT NULL,                  -- 这一档的行为描述，一句话
+  PRIMARY KEY (version, dimension, score)
+);
+
 CREATE TABLE interview_sessions (
   id              TEXT PRIMARY KEY,
   user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -190,7 +211,7 @@ CREATE TABLE interview_sessions (
   round_budget    INTEGER NOT NULL CHECK (round_budget BETWEEN 6 AND 12),
   min_rounds      INTEGER NOT NULL CHECK (min_rounds BETWEEN 6 AND 12),
   rounds_used     INTEGER NOT NULL DEFAULT 0,
-  scoring_version TEXT NOT NULL DEFAULT 'v1',
+  scoring_version TEXT NOT NULL DEFAULT 'v1' REFERENCES rubric_versions(version),
   quota_charged   INTEGER NOT NULL DEFAULT 1 CHECK (quota_charged IN (0,1)),
   started_at      TEXT NOT NULL DEFAULT (datetime('now')),
   ended_at        TEXT,
@@ -334,7 +355,34 @@ CREATE TABLE llm_usage_log (
 
 **为什么 `refresh_tokens` 存 `family_id`**：轮换机制下，一条刷新链上如果出现「已被替换的令牌又被使用」，说明令牌被窃取过。此时把整条链连带作废，用户被强制重新登录——这是零成本能拿到的最大安全收益。
 
-## 9. 已知待定（不阻塞建模）
+## 9. 面试题与评分锚点
+
+### 题目从哪来
+
+| 决策 | 选择 | 原因 |
+| --- | --- | --- |
+| 题目来源 | **不来自题库**，现场生成 | 每道题必须绑这个人的简历证据；复用题库会退化成通用八股机 |
+| 生成依据 | 4 个考核点由岗位快照提炼；每题 = 考核点 + 简历证据 + 上一轮回答缺口 | 考核点管覆盖面，回答缺口管针对性 |
+| 追问 | 不预生成追问树，按缺口现场生成，受 3 层上限约束 | 无法预知用户会怎么答，预生成等于写死分支 |
+| 持久化 | 存题目**文本快照**，不存 `question_id` | 三个月后翻旧报告，必须能复原当时问了什么 |
+| 题库 | 独立一套，30 道，八股:场景 6:4，给「参考要点」不给「标准答案」 | 题库是人力密集且需人工校对；要点化避免把用户训成背课文 |
+
+`turns` 与 `questions` 之间**故意没有外键**：模拟面试的题是生成的，题库只服务刷题。这两套东西以后要不要合并，等 30 道题跑完看命中率再定。
+
+### 评分锚点为什么必须落库
+
+`turn.score` 是 1–5，但「3 分长什么样」如果只写在 prompt 里，会失去两样东西：
+
+1. **历史可比性。** 改一次 prompt，旧分数和新分数就不是同一把尺子了；`scoring_version` 也只是个空标签，查不出当时用的什么标准。
+2. **可验证性。** 同一个回答换个模型打分可能差一分，没有基准就发现不了漂移。
+
+所以锚点进 `rubric_anchors`（维度 × 1–5 × 一句话行为描述），版本进 `rubric_versions`，会话通过 `scoring_version` 挂到具体版本上。**锚点发布后只读**，改口径只能新增版本——这样「第 3 场比第 7 场低 0.8 分」才有意义，否则是在比两把不同的尺子。
+
+### 现在不做的：题型模板库
+
+按考核点类型给提问模板（如「高并发」→ 缓存 / 限流 / 降级 / 压测四问），能兜住质量下限。但现在建它，建的是想象：不跑够 20 场真实对话，你不知道该给哪些模板、该给几档。等有了数据再回来加。
+
+## 10. 已知待定（不阻塞建模）
 
 1. **报告能否重算**：`debrief_reports` 允许重新生成，但没有版本列。加 `scoring_version` 就够，还是保留历史报告？我倾向只留最新 + 一个 `generated_at`。
 2. **学习计划容量**：`study_plan_days.question_ids` 用 JSON 还是建关联表？首版 JSON 够用，超过 3 个计划再拆。
