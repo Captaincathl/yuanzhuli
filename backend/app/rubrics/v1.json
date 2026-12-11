@@ -1,0 +1,81 @@
+{
+  "version": "v1",
+  "note": "首版口径：三维等权，每档一句可观察的行为描述。发布后只读，改口径请新增 v2。",
+  "anchors": [
+    {
+      "dimension": "project_depth",
+      "score": 1,
+      "text": "只能复述项目名称或岗位职责，说不出自己具体做了什么。"
+    },
+    {
+      "dimension": "project_depth",
+      "score": 2,
+      "text": "说得出做了什么、用了哪些技术，但停在功能清单，讲不出为什么这样选。"
+    },
+    {
+      "dimension": "project_depth",
+      "score": 3,
+      "text": "讲得清自己负责的模块与其中一处取舍，被追问边界或替代方案时说不下去。"
+    },
+    {
+      "dimension": "project_depth",
+      "score": 4,
+      "text": "讲得清关键设计、替代方案与已知缺陷，但没提上线后的结果。"
+    },
+    {
+      "dimension": "project_depth",
+      "score": 5,
+      "text": "讲清取舍、边界与失败经验，并给出上线后的数据或业务结果。"
+    },
+    {
+      "dimension": "technical",
+      "score": 1,
+      "text": "核心概念的解释有明显错误，或把不同技术的职责混为一谈。"
+    },
+    {
+      "dimension": "technical",
+      "score": 2,
+      "text": "名词与用途大致对得上，但细节多处不准，一句追问就露。"
+    },
+    {
+      "dimension": "technical",
+      "score": 3,
+      "text": "主要结论正确，细节有瑕疵，被指出后能自己修正。"
+    },
+    {
+      "dimension": "technical",
+      "score": 4,
+      "text": "结论与细节都准，主动说明适用条件，分得清「通常如此」和「必须如此」。"
+    },
+    {
+      "dimension": "technical",
+      "score": 5,
+      "text": "表述精确，能指出方案在什么条件下失效，并比较两种做法的代价。"
+    },
+    {
+      "dimension": "communication",
+      "score": 1,
+      "text": "回答跳跃、没有结论，听者要反复追问才拼得出意思。"
+    },
+    {
+      "dimension": "communication",
+      "score": 2,
+      "text": "有内容但按流水账讲，结论埋在最后，篇幅明显超出问题所需。"
+    },
+    {
+      "dimension": "communication",
+      "score": 3,
+      "text": "先结论后理由，层次可辨，例子与结论的连接略松。"
+    },
+    {
+      "dimension": "communication",
+      "score": 4,
+      "text": "结论先行、论据分层，在限定时间里讲完并主动收束。"
+    },
+    {
+      "dimension": "communication",
+      "score": 5,
+      "text": "结构清晰到可以复述，主动交代前提与取舍，按听者反应调整详略。"
+    }
+  ]
+}

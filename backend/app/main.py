@@ -5,14 +5,18 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from . import models  # noqa: F401  建表前先把所有模型注册进 metadata
 from .config import settings
-from .db import Base, engine
+from .db import Base, SessionLocal, engine
+from .services import rubric
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     # 开发期直接建表；进入 Phase 1 后改用 alembic upgrade head。
     Base.metadata.create_all(bind=engine)
+    with SessionLocal() as db:
+        rubric.seed_default(db)  # 内置口径 v1 就位；幂等，已在则不重写
     yield
 
 
