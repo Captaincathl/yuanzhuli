@@ -7,7 +7,13 @@ from app.migrations import alembic_config
 
 from .conftest import temp_database_url
 
-AUTH_TABLES = {"users", "login_codes", "refresh_tokens", "identities"}
+AUTH_TABLES = {
+    "users",
+    "login_codes",
+    "refresh_tokens",
+    "identities",
+    "resume_profiles",
+}
 
 
 def _tables(database_url: str) -> set[str]:

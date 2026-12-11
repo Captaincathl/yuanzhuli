@@ -32,6 +32,7 @@ atexit.register(shutil.rmtree, _RUN_DIR, ignore_errors=True)
 
 # 每条用例之后清空的业务表。按外键依赖排序：先子表后父表。
 _CLEANED_TABLES = (
+    "resume_profiles",
     "rubric_anchors",
     "rubric_versions",
     "refresh_tokens",
@@ -71,6 +72,16 @@ def _schema() -> None:
     from app.migrations import upgrade_head
 
     upgrade_head()
+
+
+@pytest.fixture(scope="session")
+def client():
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    with TestClient(app) as test_client:
+        yield test_client
 
 
 @pytest.fixture

@@ -1,17 +1,27 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
+import { fetchResumes } from '@/api/resumes'
+import type { Resume } from '@/api/types'
+import SiteNav from '@/components/SiteNav.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
 const router = useRouter()
 
+const resumes = ref<Resume[]>([])
+const resumeLimit = ref<number | null>(null)
+const resumeLoading = ref(true)
+const resumeFailed = ref(false)
+
 const now = new Date()
 const weekday = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][now.getDay()]
 const dateLabel = `${now.getFullYear()} 年 ${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${weekday}`
 
-const initial = computed(() => (auth.user?.email[0] ?? '?').toUpperCase())
+const defaultResume = computed(
+  () => resumes.value.find((item) => item.is_default) ?? resumes.value[0] ?? null,
+)
 
 function formatDate(iso: string): string {
   const date = new Date(iso)
@@ -25,26 +35,24 @@ async function signOut(): Promise<void> {
   await auth.logout()
   await router.replace({ name: 'login' })
 }
+
+onMounted(async () => {
+  try {
+    const listing = await fetchResumes()
+    resumes.value = listing.items
+    resumeLimit.value = listing.limit
+  } catch {
+    // 工作台是落点页，档案接口挂了也不该谎报「还没有档案」。
+    resumeFailed.value = true
+  } finally {
+    resumeLoading.value = false
+  }
+})
 </script>
 
 <template>
   <div class="page">
-    <header class="site-nav">
-      <span class="brand">
-        <span class="brand-mark">猿助力</span>
-        <span class="brand-sub">AI 求职教练</span>
-      </span>
-      <nav class="nav-links">
-        <button class="is-on" type="button">工作台</button>
-        <button type="button" disabled>简历档案</button>
-        <button type="button" disabled>岗位档案</button>
-        <button type="button" disabled>复盘</button>
-      </nav>
-      <div class="nav-right">
-        <span>{{ auth.user?.email }}</span>
-        <span class="avatar">{{ initial }}</span>
-      </div>
-    </header>
+    <SiteNav active="workbench" />
 
     <main class="workbench">
       <p class="eyebrow">{{ dateLabel }}</p>
@@ -56,16 +64,57 @@ async function signOut(): Promise<void> {
       <div class="workbench-grid">
         <section class="paper-card">
           <p class="card-label"><span>本场档案</span><span>会话开始时冻结为只读快照</span></p>
-          <div class="empty-state">
-            <strong>还没有简历档案</strong>
-            <span>建立第一份简历档案后，这里会显示本场要用的简历与岗位。</span>
-          </div>
-          <button class="btn-primary" type="button" disabled>
-            <span>开始这一场</span><span>→</span>
-          </button>
-          <p class="fine workbench-fine">
-            简历档案与岗位档案是开始模拟面试的前提：面试官只读这两份，不问通用八股。
-          </p>
+
+          <template v-if="defaultResume">
+            <div class="resume-doc">
+              <div class="resume-index">01 — 简历</div>
+              <div class="resume-name">
+                {{ defaultResume.name }}
+                <span v-if="defaultResume.is_default" class="badge">默认</span>
+              </div>
+              <div class="resume-meta">
+                {{ defaultResume.direction || '未标方向' }} ·
+                {{ resumes.length }} / {{ resumeLimit ?? '—' }} 份档案
+              </div>
+              <RouterLink class="text-link" to="/resumes">管理简历档案 →</RouterLink>
+            </div>
+            <button class="btn-primary" type="button" disabled>
+              <span>开始这一场</span><span>→</span>
+            </button>
+            <p class="fine workbench-fine">
+              开始面试还需要一个岗位档案，面试官会同时读简历摘要与岗位要求。
+            </p>
+          </template>
+
+          <template v-else-if="resumeLoading">
+            <div class="empty-state">
+              <strong>正在读取档案…</strong>
+              <span>稍等一下，马上就绪。</span>
+            </div>
+          </template>
+
+          <template v-else-if="resumeFailed">
+            <div class="empty-state">
+              <strong>暂时没读到你的档案</strong>
+              <span>可能是网络抖了一下；去档案页可以重试。</span>
+            </div>
+            <RouterLink class="btn-primary" to="/resumes">
+              <span>打开简历档案</span><span>→</span>
+            </RouterLink>
+          </template>
+
+          <template v-else>
+            <div class="empty-state">
+              <strong>还没有简历档案</strong>
+              <span>建立第一份简历档案后，这里会显示本场要用的简历与岗位。</span>
+            </div>
+            <RouterLink class="btn-primary" to="/resumes">
+              <span>去建一份简历</span><span>→</span>
+            </RouterLink>
+            <p class="fine workbench-fine">
+              简历档案与岗位档案是开始模拟面试的前提：面试官只读这两份，不问通用八股。
+            </p>
+          </template>
         </section>
 
         <aside class="workbench-side">
@@ -79,7 +128,9 @@ async function signOut(): Promise<void> {
           </section>
 
           <section class="note-card">
-            <p class="note-head"><span>账号</span><span>{{ auth.user?.plan === 'pro' ? 'Pro' : '免费版' }}</span></p>
+            <p class="note-head">
+              <span>账号</span><span>{{ auth.user?.plan === 'pro' ? 'Pro' : '免费版' }}</span>
+            </p>
             <dl class="account">
               <div>
                 <dt>邮箱</dt>
@@ -93,9 +144,7 @@ async function signOut(): Promise<void> {
             <button class="btn-primary sign-out" type="button" @click="signOut">
               <span>在这台设备登出</span><span>↩</span>
             </button>
-            <p class="fine">
-              登出只让这台设备立刻失效，其他设备上的会话仍然有效。
-            </p>
+            <p class="fine">登出只让这台设备立刻失效，其他设备上的会话仍然有效。</p>
           </section>
         </aside>
       </div>
@@ -132,6 +181,37 @@ async function signOut(): Promise<void> {
 
 .workbench-fine {
   margin-top: 12px;
+}
+
+.resume-doc {
+  padding: 26px 0 22px;
+}
+
+.resume-index {
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  color: var(--faint);
+}
+
+.resume-name {
+  margin-top: 8px;
+  font-family: var(--serif);
+  font-size: 24px;
+  font-weight: 500;
+}
+
+.resume-meta {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.text-link {
+  display: inline-block;
+  margin-top: 14px;
+  color: var(--accent);
+  font-size: 12.5px;
+  text-decoration: none;
 }
 
 .steps {
@@ -194,6 +274,10 @@ async function signOut(): Promise<void> {
   color: var(--ink);
 }
 
+a.btn-primary {
+  text-decoration: none;
+}
+
 .workbench-footer {
   display: flex;
   justify-content: space-between;
@@ -205,16 +289,15 @@ async function signOut(): Promise<void> {
 }
 
 @container (max-width: 860px) {
-  .nav-links {
-    display: none;
-  }
   .workbench {
     padding: 28px 20px 64px;
   }
+
   .workbench-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 24px;
   }
+
   .workbench-footer {
     padding: 14px 20px;
     flex-direction: column;

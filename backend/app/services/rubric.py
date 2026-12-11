@@ -18,6 +18,7 @@ from importlib import resources
 from sqlalchemy import event, select, update
 from sqlalchemy.orm import Session
 
+from ..errors import AppError
 from ..models.rubric import RubricAnchor, RubricVersion
 
 DIMENSIONS: tuple[str, ...] = ("project_depth", "technical", "communication")
@@ -32,8 +33,11 @@ SCORABLE_STATUSES: tuple[str, ...] = ("active", "retired")
 DEFAULT_VERSION = "v1"
 
 
-class RubricError(Exception):
-    """评分口径相关错误的基类。"""
+class RubricError(AppError):
+    """评分口径相关错误的基类；将来接路由时同样走统一错误信封。"""
+
+    status_code = 400
+    code = "rubric_error"
 
 
 class InvalidManifest(RubricError):

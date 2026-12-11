@@ -26,3 +26,34 @@ export interface ApiErrorBody {
   message: string
   retry_after_seconds?: number
 }
+
+export interface Resume {
+  id: string
+  name: string
+  direction: string | null
+  is_default: boolean
+  parsed: Record<string, unknown>
+  created_at: string
+  updated_at: string | null
+}
+
+export interface ResumeList {
+  items: Resume[]
+  limit: number
+  count: number
+  default_id: string | null
+}
+
+export interface ResumePayload {
+  name: string
+  direction?: string | null
+  parsed?: Record<string, unknown>
+}
+
+export interface ResumePatch {
+  name?: string
+  direction?: string | null
+  parsed?: Record<string, unknown>
+  is_default?: boolean
+}
+

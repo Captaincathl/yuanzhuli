@@ -2,12 +2,14 @@
 
 from .auth import Identity, LoginCode, RefreshToken, User
 from .base import new_id, utcnow
+from .resume import ResumeProfile
 from .rubric import RubricAnchor, RubricVersion
 
 __all__ = [
     "Identity",
     "LoginCode",
     "RefreshToken",
+    "ResumeProfile",
     "RubricAnchor",
     "RubricVersion",
     "User",

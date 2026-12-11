@@ -26,20 +26,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..config import settings
+from ..errors import AppError
 from ..models import LoginCode, RefreshToken, User, new_id, utcnow
 from .email import EmailSender
 
 
-class AuthError(Exception):
-    """认证失败的基类：API 层把它翻译成 {code, message} + HTTP 状态码。"""
+class AuthError(AppError):
+    """认证失败的基类；HTTP 状态码与 code 由 API 层的统一处理器翻译。"""
 
     status_code: int = 401
     code: str = "auth_error"
-
-    def __init__(self, message: str, *, extra: dict[str, object] | None = None) -> None:
-        super().__init__(message)
-        self.message = message
-        self.extra: dict[str, object] = extra or {}
 
 
 class InvalidLoginCode(AuthError):

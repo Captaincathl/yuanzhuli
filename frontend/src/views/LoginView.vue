@@ -254,30 +254,6 @@ onBeforeUnmount(stopCooldown)
   font-size: 12.5px;
 }
 
-.paper-input :deep(.el-input__wrapper) {
-  padding: 10px 14px;
-  border: 1px solid var(--rule);
-  border-radius: 0;
-  background: #fffefb;
-  box-shadow: none;
-}
-
-.paper-input :deep(.el-input__wrapper:hover) {
-  box-shadow: none;
-  border-color: var(--faint);
-}
-
-.paper-input :deep(.el-input__wrapper.is-focus) {
-  box-shadow: none;
-  border-color: var(--ink);
-}
-
-.paper-input :deep(.el-input__inner) {
-  height: 26px;
-  color: var(--ink);
-  font: inherit;
-}
-
 .code-input :deep(.el-input__inner) {
   font-family: var(--serif);
   font-size: 24px;

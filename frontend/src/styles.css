@@ -256,6 +256,69 @@ button:disabled {
   font-size: 12.5px;
 }
 
+/* Element Plus 输入框的纸面外观（登录页与档案页共用） */
+.paper-input .el-input__wrapper {
+  padding: 10px 14px;
+  border: 1px solid var(--rule);
+  border-radius: 0;
+  background: #fffefb;
+  box-shadow: none;
+}
+
+.paper-input .el-input__wrapper:hover {
+  box-shadow: none;
+  border-color: var(--faint);
+}
+
+.paper-input .el-input__wrapper.is-focus {
+  box-shadow: none;
+  border-color: var(--ink);
+}
+
+.paper-input .el-input__inner {
+  height: 24px;
+  color: var(--ink);
+  font: inherit;
+}
+
+.badge {
+  margin-left: 8px;
+  padding: 1px 7px;
+  border: 1px solid var(--ink);
+  font-family: -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  vertical-align: middle;
+}
+
+/* Element Plus 弹窗沿用纸面版式（弹窗会 teleport 到 body，样式只能写在全局） */
+.resume-dialog .el-dialog {
+  border: 1px solid var(--rule);
+  border-radius: 0;
+  background: var(--card);
+  box-shadow: 0 28px 80px rgb(27 26 23 / 22%);
+}
+
+.resume-dialog .el-dialog__header {
+  margin-right: 0;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.resume-dialog .el-dialog__title {
+  font-family: var(--serif);
+  font-size: 21px;
+  color: var(--ink);
+}
+
+.resume-dialog .el-dialog__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--rule);
+}
+
 /* 窄屏用容器查询收成单列（ADR-0006），不维护第二套移动端页面 */
 @container (max-width: 860px) {
   .site-nav {

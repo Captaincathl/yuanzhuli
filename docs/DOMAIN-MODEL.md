@@ -75,7 +75,7 @@ stateDiagram-v2
 
 | 编号 | 不变量 | 落地位置 |
 | --- | --- | --- |
-| **I1** | 每个用户未删除的简历 ≤ 3、岗位 ≤ 10 | 应用层 + 事务内 `COUNT`，超限返回 409 |
+| **I1** | 每个用户未删除的简历 ≤ 3、岗位 ≤ 10 | `INSERT … SELECT … WHERE COUNT(*) < limit` 原子判定，超限返回 409；默认唯一由 `ux_resume_default` 部分索引兜住 |
 | **I2** | 会话创建后 `resume_snapshot` / `job_snapshot` 只读 | 只写入一次，更新接口不存在 |
 | **I3** | 单个考核点 `layers_used ≤ target_layers ≤ 3`，且同一时刻只有一个进行中的追问 | 状态机校验 |
 | **I4** | 有分必有证据：`insufficient=0` 时 `score` 与 `evidence` 均非空；`insufficient=1` 时 `score` 必为 NULL | 表级 CHECK |

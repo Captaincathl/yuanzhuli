@@ -1,18 +1,10 @@
 """HTTP 契约：登录、刷新、登出之后谁能访问、谁被挡回去。"""
 
-import pytest
 from fastapi.testclient import TestClient
 
 from app.config import settings
-from app.main import app
 
 from .conftest import clear_login_codes
-
-
-@pytest.fixture(scope="session")
-def client():
-    with TestClient(app) as test_client:
-        yield test_client
 
 
 def _code_for(client: TestClient, email: str) -> str:

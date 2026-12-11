@@ -8,12 +8,13 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .api.auth import router as auth_router
-from .api.errors import auth_error_handler, validation_error_handler
+from .api.errors import app_error_handler, validation_error_handler
+from .api.resumes import router as resumes_router
 from .config import settings
 from .db import SessionLocal
+from .errors import AppError
 from .migrations import upgrade_head
 from .services import rubric
-from .services.auth import AuthError
 
 
 @asynccontextmanager
@@ -41,10 +42,11 @@ app.add_middleware(
 )
 
 
-app.add_exception_handler(AuthError, auth_error_handler)
+app.add_exception_handler(AppError, app_error_handler)
 app.add_exception_handler(RequestValidationError, validation_error_handler)
 
 app.include_router(auth_router, prefix=settings.api_prefix)
+app.include_router(resumes_router, prefix=settings.api_prefix)
 
 
 @app.get(f"{settings.api_prefix}/health")

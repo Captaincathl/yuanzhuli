@@ -1,13 +1,13 @@
-"""把认证错误与参数校验错误统一翻成 {code, message}，前端只认 code。"""
+"""把业务错误与参数校验错误统一翻成 {code, message}，前端只认 code。"""
 
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from ..services.auth import AuthError
+from ..errors import AppError
 
 
-async def auth_error_handler(_request: Request, exc: AuthError) -> JSONResponse:
+async def app_error_handler(_request: Request, exc: AppError) -> JSONResponse:
     body: dict[str, object] = {"code": exc.code, "message": exc.message}
     body.update(exc.extra)
     headers: dict[str, str] = {}

@@ -6,9 +6,9 @@
 
 - `docs/PRD-猿助力.md` — 产品需求文档（v1.1，需求事实源）
 - `docs/agents/` — 工程技能的仓库约定（issue tracker / triage 标签 / 领域文档）
-- `backend/` — FastAPI 后端：邮箱验证码登录、JWT + 刷新令牌轮换、Alembic 迁移、健康检查
-- `frontend/` — Vue 3 + Vite + Element Plus：登录页、工作台壳、路由守卫与静默续期
-- `.scratch/` — 本地 issue 与 spec（已完成工单见 `issues/01-auth-token.md` 的勾选与 Comments）
+- `backend/` — FastAPI 后端：邮箱验证码登录、JWT + 刷新令牌轮换、简历档案（上限 3 / 软删除 / 默认档案）、Alembic 迁移、健康检查
+- `frontend/` — Vue 3 + Vite + Element Plus：登录页、工作台、简历档案页、路由守卫与静默续期
+- `.scratch/` — 本地 issue 与 spec（已完成工单见 `issues/01-auth-token.md`、`issues/02-resume-profiles.md` 的勾选与 Comments）
 
 ## 快速开始
 
