@@ -1,0 +1,82 @@
+{
+  "version": "v1",
+  "status": "active",
+  "note": "首版口径：三维等权，每档一句可观察的行为描述。发布后只读，改口径请新增 v2。",
+  "anchors": [
+    {
+      "dimension": "project_depth",
+      "score": 1,
+      "anchor": "只能复述项目名称或岗位职责，说不出自己具体做了什么。"
+    },
+    {
+      "dimension": "project_depth",
+      "score": 2,
+      "anchor": "说得出做了什么、用了哪些技术，但停在功能清单，讲不出为什么这样选。"
+    },
+    {
+      "dimension": "project_depth",
+      "score": 3,
+      "anchor": "讲得清自己负责的模块与其中一处取舍，被追问边界或替代方案时说不下去。"
+    },
+    {
+      "dimension": "project_depth",
+      "score": 4,
+      "anchor": "讲得清关键设计、替代方案与踩过的坑，也说得出哪些地方事后会改。"
+    },
+    {
+      "dimension": "project_depth",
+      "score": 5,
+      "anchor": "讲清取舍、边界与失败经验，并用上线后的数据或业务结果佐证。"
+    },
+    {
+      "dimension": "technical",
+      "score": 1,
+      "anchor": "把两种不同技术的职责混为一谈，或关键概念说反了。"
+    },
+    {
+      "dimension": "technical",
+      "score": 2,
+      "anchor": "名词与用途对得上，但把「通常这样」说成「必须这样」，细节经不起追问。"
+    },
+    {
+      "dimension": "technical",
+      "score": 3,
+      "anchor": "主要结论正确，细节有瑕疵，被指出后能自己修正。"
+    },
+    {
+      "dimension": "technical",
+      "score": 4,
+      "anchor": "结论与细节都准，被追问时能说清适用条件与代价。"
+    },
+    {
+      "dimension": "technical",
+      "score": 5,
+      "anchor": "不用追问就给出失效条件，并比较两种做法的代价。"
+    },
+    {
+      "dimension": "communication",
+      "score": 1,
+      "anchor": "回答跳跃、没有结论，听者要反复追问才拼得出意思。"
+    },
+    {
+      "dimension": "communication",
+      "score": 2,
+      "anchor": "有内容但按流水账讲，结论埋在最后，篇幅明显超出问题所需。"
+    },
+    {
+      "dimension": "communication",
+      "score": 3,
+      "anchor": "有结论也有理由，但按自己想起的顺序讲，要听者重组一遍。"
+    },
+    {
+      "dimension": "communication",
+      "score": 4,
+      "anchor": "结论先行、论据分层，在限定时间里讲完并主动收束。"
+    },
+    {
+      "dimension": "communication",
+      "score": 5,
+      "anchor": "结构清晰到可以复述，主动交代前提与取舍，按听者反应调整详略。"
+    }
+  ]
+}

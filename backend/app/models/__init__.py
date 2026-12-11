@@ -2,5 +2,15 @@
 
 from .auth import Identity, LoginCode, RefreshToken, User
 from .base import new_id, utcnow
+from .rubric import RubricAnchor, RubricVersion
 
-__all__ = ["Identity", "LoginCode", "RefreshToken", "User", "new_id", "utcnow"]
+__all__ = [
+    "Identity",
+    "LoginCode",
+    "RefreshToken",
+    "RubricAnchor",
+    "RubricVersion",
+    "User",
+    "new_id",
+    "utcnow",
+]
