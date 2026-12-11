@@ -20,10 +20,17 @@ class Settings(BaseSettings):
 
     # --- 安全 --- 主密钥：base64 编码的 32 字节，仅从环境变量读取
     master_key: str = ""
-    jwt_secret: str = "dev-only-change-me"
+    jwt_secret: str = "dev-only-secret-change-me-32-bytes!!"
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = 30
     refresh_token_days: int = 7
+
+    # --- 邮箱验证码登录 ---
+    login_code_ttl_minutes: int = 5
+    login_code_max_attempts: int = 5
+    login_code_resend_seconds: int = 60
+    # log：只写服务端日志（开发）；smtp：留给生产适配器，本阶段未实现
+    email_backend: str = "log"
 
     # --- 建档上限（PRD v1.1，改动只改这里）---
     resume_limit: int = 3

@@ -1,0 +1,32 @@
+"""迁移是唯一建表入口：`upgrade head` 之后 4 张认证表就位，且可重复执行。"""
+
+from alembic import command
+from sqlalchemy import create_engine, inspect
+
+from app.migrations import alembic_config
+
+from .conftest import temp_database_url
+
+AUTH_TABLES = {"users", "login_codes", "refresh_tokens", "identities"}
+
+
+def _tables(database_url: str) -> set[str]:
+    return set(inspect(create_engine(database_url)).get_table_names())
+
+
+def test_upgrade_head_creates_auth_tables() -> None:
+    database_url = temp_database_url("migrate")
+
+    command.upgrade(alembic_config(database_url), "head")
+
+    assert _tables(database_url) >= AUTH_TABLES
+
+
+def test_upgrade_head_is_repeatable() -> None:
+    database_url = temp_database_url("repeat")
+    config = alembic_config(database_url)
+
+    command.upgrade(config, "head")
+    command.upgrade(config, "head")
+
+    assert _tables(database_url) >= AUTH_TABLES

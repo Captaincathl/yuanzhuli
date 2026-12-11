@@ -45,3 +45,6 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# 本项目不依赖 pytest 缓存；关掉它，避免只读环境里写缓存失败干扰测试输出
+addopts = "-p no:cacheprovider"
+asyncio_default_fixture_loop_scope = "function"

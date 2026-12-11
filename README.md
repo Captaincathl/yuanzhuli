@@ -6,9 +6,9 @@
 
 - `docs/PRD-猿助力.md` — 产品需求文档（v1.1，需求事实源）
 - `docs/agents/` — 工程技能的仓库约定（issue tracker / triage 标签 / 领域文档）
-- `backend/` — FastAPI 骨架（配置、SQLite 连接、健康检查）
-- `frontend/` — Vue 3 + Vite + Element Plus 骨架
-- `.scratch/` — 本地 issue 与 spec
+- `backend/` — FastAPI 后端：邮箱验证码登录、JWT + 刷新令牌轮换、Alembic 迁移、健康检查
+- `frontend/` — Vue 3 + Vite + Element Plus：登录页、工作台壳、路由守卫与静默续期
+- `.scratch/` — 本地 issue 与 spec（已完成工单见 `issues/01-auth-token.md` 的勾选与 Comments）
 
 ## 快速开始
 
@@ -25,7 +25,18 @@ npm install
 npm run dev
 ```
 
-首次启动后端会创建 `data/app.db`。把 `backend/.env.example` 复制成 `backend/.env` 再填 `MASTER_KEY` 与模型 API Key。
+首次启动会自动执行 `alembic upgrade head`（也可手动 `cd backend && alembic upgrade head`），数据库落在 `data/app.db`。把 `backend/.env.example` 复制成 `backend/.env` 再填 `MASTER_KEY` 与模型 API Key。
+
+开发环境不接邮件服务也能登录：`DEBUG=true` 且 `EMAIL_BACKEND=log` 时，验证码会写进服务端日志，同时以 `debug_code` 回显在登录页上（5 分钟有效）。
+
+## 测试
+
+```bash
+cd backend
+.venv/Scripts/python -m pytest        # Windows
+# .venv/bin/python -m pytest          # macOS / Linux
+```
+
 
 ## 技术栈
 

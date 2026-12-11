@@ -1,18 +1,23 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from .api.auth import router as auth_router
+from .api.errors import auth_error_handler, validation_error_handler
 from .config import settings
-from .db import Base, engine
+from .migrations import upgrade_head
+from .services.auth import AuthError
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    # 开发期直接建表；进入 Phase 1 后改用 alembic upgrade head。
-    Base.metadata.create_all(bind=engine)
+    # 建表只走 Alembic：开发库和生产库是同一套迁移，升级路径从第一天就被走过。
+    upgrade_head()
     yield
 
 
@@ -32,6 +37,12 @@ app.add_middleware(
 )
 
 
+app.add_exception_handler(AuthError, auth_error_handler)
+app.add_exception_handler(RequestValidationError, validation_error_handler)
+
+app.include_router(auth_router, prefix=settings.api_prefix)
+
+
 @app.get(f"{settings.api_prefix}/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "app": settings.app_name, "version": app.version}
@@ -40,4 +51,16 @@ def health() -> dict[str, str]:
 # 生产形态：FastAPI 直接托管前端构建产物，省掉一个 Nginx。
 _dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 if _dist.is_dir():
-    app.mount("/", StaticFiles(directory=_dist, html=True), name="web")
+    app.mount("/assets", StaticFiles(directory=_dist / "assets"), name="assets")
+    _dist_root = _dist.resolve()
+    _api_prefix = settings.api_prefix.strip("/")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def spa_fallback(full_path: str) -> FileResponse:
+        """history 路由刷新（/login、/）都要回 index.html；API 与静态文件除外。"""
+        if full_path.startswith(f"{_api_prefix}/"):
+            raise HTTPException(status_code=404, detail="Not Found")
+        candidate = (_dist_root / full_path).resolve()
+        if candidate.is_file() and _dist_root in candidate.parents:
+            return FileResponse(candidate)
+        return FileResponse(_dist_root / "index.html")
