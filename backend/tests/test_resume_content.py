@@ -75,17 +75,19 @@ def test_seal_replaces_sensitive_values_and_open_restores_them() -> None:
     stored, blob = seal_parsed(DRAFT)
 
     serialized = json.dumps(stored, ensure_ascii=False)
-    for raw in ("张三", "13800138000", "zhangsan@example.com", "字节跳动"):
+    for raw in ("张三", "13800138000", "zhangsan@example.com", "字节跳动", "北京大学"):
         assert raw not in serialized
     assert stored["basics"]["name"] == "[姓名_1]"
     assert stored["basics"]["phone"] == "[手机_1]"
     assert stored["experience"][0]["company"] == "[公司_1]"
+    assert stored["education"][0]["school"] == "[学校_1]"
     assert blob is not None
 
     restored = open_parsed(stored, blob)
     assert restored["basics"]["name"] == "张三"
     assert restored["basics"]["phone"] == "13800138000"
     assert restored["experience"][0]["company"] == "北京字节跳动科技有限公司"
+    assert restored["education"][0]["school"] == "北京大学"
     # 非敏感内容不加工
     assert restored["skills"] == ["Python", "Go"]
 

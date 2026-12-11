@@ -37,7 +37,7 @@ def test_resume_profiles_has_the_secrets_column() -> None:
         column["name"]
         for column in inspect(create_engine(database_url)).get_columns("resume_profiles")
     }
-    assert {"parsed", "raw_text_enc", "secrets_enc"} <= columns
+    assert {"parsed", "raw_text_enc", "secrets_enc", "parsed_text_hash"} <= columns
 
 
 def test_upgrade_head_is_repeatable() -> None:

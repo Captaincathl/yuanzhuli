@@ -157,7 +157,11 @@ def test_a_failed_reparse_does_not_serve_the_old_draft_as_cached(db, monkeypatch
     assert degraded.degraded is True
     assert degraded.parsed == resume_content.empty_draft()
 
-    # 新原文的解析结果还没出来，不能拿旧草稿冒充缓存。
+    # 新原文解析失败时，用户已经保存过的旧内容原样保留，不被静默抹掉。
+    db.refresh(resume)
+    assert resume.parsed["basics"]["name"] == "[姓名_1]"
+
+    # 但旧草稿的原文指纹对不上新原文，下一次必须重新调用，不能冒充缓存。
     monkeypatch.setattr(llm, "_transport", FakeChatTransport(reply=_draft_reply()))
     retried = parse_resume_text(db, user.id, resume.id, changed, now=NOW)
     assert retried.cached is False
@@ -212,8 +216,9 @@ def test_saving_the_draft_seals_sensitive_values_at_rest(db, monkeypatch) -> Non
     update_resume(db, user.id, resume.id, parsed=draft.parsed, now=NOW)
 
     db.refresh(resume)
+    assert resume.parsed_text_hash is None  # 手改后不再对应原文，下一次解析要重新生成
     serialized = json.dumps(resume.parsed, ensure_ascii=False)
-    for raw in ("张三", "13800138000", "zhangsan@example.com", "字节跳动"):
+    for raw in ("张三", "13800138000", "zhangsan@example.com", "字节跳动", "北京大学"):
         assert raw not in serialized
     assert resume.parsed["basics"]["name"] == "[姓名_1]"
     assert resume.secrets_enc is not None

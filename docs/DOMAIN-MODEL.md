@@ -90,7 +90,7 @@ stateDiagram-v2
 | **I13** | 限流计数不落库，只活在单进程内存里 | 代码约束，无表可查 |
 | **I14** | 会话的 `scoring_version` 必须指向一个存在的评分版本；该版本 `active` 或 `retired` 才可被新会话引用 | 外键 + 应用层校验 |
 | **I15** | `rubric_anchors` 不可改、不可删（版本发布后），要改口径就新增版本 | 应用层只允许 INSERT |
-| **I16** | `resume_profiles.parsed` 只存占位符，姓名/手机/邮箱/公司名等真实值只能出现在 `secrets_enc` 的 AES-256-GCM 密文里；主密钥缺失时拒绝写入，不降级为明文 | `app/services/resume_content.py` + `app/security/crypto.py` |
+| **I16** | `resume_profiles.parsed` 只存占位符，姓名/手机/邮箱/公司名/学校等真实值只能出现在 `secrets_enc` 的 AES-256-GCM 密文里；主密钥缺失时拒绝写入，不降级为明文 | `app/services/resume_content.py` + `app/security/crypto.py` |
 
 ## 5. 枚举
 
@@ -167,6 +167,7 @@ CREATE TABLE resume_profiles (
   raw_text_enc BLOB,                                    -- AES-256-GCM，简历原文
   parsed       TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(parsed)),  -- 只放占位符
   secrets_enc  BLOB,                                    -- AES-256-GCM，占位符 -> 真实值
+  parsed_text_hash TEXT,                                -- parsed 来自哪一版原文（sha256）；手改后置空
   deleted_at   TEXT,
   created_at   TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at   TEXT
@@ -333,7 +334,8 @@ CREATE TABLE llm_usage_log (
 | --- | --- | --- |
 | 简历原文 `raw_text_enc` | 加密 | 从不外发，只发解析后的摘要 |
 | 公司名 `company_enc`（岗位档案） | 加密 | 默认 `[公司_1]`，用户可开 |
-| 姓名 / 手机 / 邮箱 / 身份证 / 银行卡 | `parsed` 内占位符 + `secrets_enc` 加密 | 占位符替换，请求级映射 |
+| 姓名 / 手机 / 邮箱 / 公司名 / 学校 | `parsed` 内占位符 + `secrets_enc` 加密 | 占位符替换，请求级映射 |
+| 身份证 / 银行卡 / 薪资 | 不进入 `parsed` v1（原文本身加密） | 出站整体替换，绝不外发 |
 | 项目名 / 技术栈 | 明文（`parsed`） | 默认保留 |
 | `llm_usage_log` | 明文，但只有 token 数与用途 | —— |
 

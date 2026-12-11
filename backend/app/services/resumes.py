@@ -48,6 +48,7 @@ _COLUMNS = (
     "raw_text_enc",
     "parsed",
     "secrets_enc",
+    "parsed_text_hash",
     "created_at",
     "updated_at",
 )
@@ -132,6 +133,7 @@ def create_resume(
             literal(None, LargeBinary),
             literal(stored_parsed, JSON),
             literal(secrets_blob, LargeBinary),
+            literal(None, String(64)),
             literal(moment, DateTime),
             literal(moment, DateTime),
         ).where(count < settings.resume_limit),
@@ -168,6 +170,7 @@ def copy_resume(
             ResumeProfile.raw_text_enc,
             ResumeProfile.parsed,
             ResumeProfile.secrets_enc,
+            ResumeProfile.parsed_text_hash,
             literal(moment, DateTime),
             literal(moment, DateTime),
         ).where(
@@ -216,6 +219,8 @@ def update_resume(
         if not isinstance(parsed, dict):
             raise ResumeInvalid("parsed 必须是对象")
         row.parsed, row.secrets_enc = resume_content.seal_parsed(parsed)
+        # 手工改过的内容不再对应原来的原文；再次解析同一段原文时应该重新生成。
+        row.parsed_text_hash = None
         content_changed = True
     if is_default is not _UNSET:
         if is_default and not row.is_default:

@@ -60,6 +60,36 @@ def test_school_lead_in_words_are_kept_outside_the_placeholder() -> None:
     assert "本科毕业于[学校_1]" in masked.text
 
 
+def test_salary_is_never_sent_to_the_model() -> None:
+    text = "姓名：张三\n期望薪资：30-40K\n当前年薪 25 万\n工作年限 3-5 年"
+
+    masked = mask_text(text)
+
+    assert "30-40K" not in masked.text
+    assert "25 万" not in masked.text
+    assert "[薪资_1]" in masked.text
+    assert "[薪资_2]" in masked.text
+    assert "3-5 年" in masked.text
+    assert restore_text(masked.text, masked.mapping) == text
+
+
+def test_name_after_a_resume_heading_is_still_masked() -> None:
+    masked = mask_text("个人简历\n张三\n手机：13800138000")
+
+    assert "张三" not in masked.text
+    assert "[姓名_1]" in masked.text
+
+
+def test_one_line_contact_header_masks_the_name() -> None:
+    masked = mask_text("张三，男，25岁，13800138000，zhangsan@example.com")
+
+    assert "张三" not in masked.text
+    assert "[姓名_1]" in masked.text
+    assert restore_text(masked.text, masked.mapping) == (
+        "张三，男，25岁，13800138000，zhangsan@example.com"
+    )
+
+
 def test_multiple_messages_share_one_numbering_table() -> None:
     masked, mapping = mask_texts(["张三", "姓名：张三"])
 

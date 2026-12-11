@@ -51,6 +51,14 @@ class Reply:
     completion_tokens: int
     latency_ms: int
 
+    @property
+    def masked_input(self) -> str:
+        """最后一条非 system 消息，也就是本次任务真正送出去的用户内容。"""
+        for message in reversed(self.masked_messages):
+            if message.get("role") != "system":
+                return message.get("content", "")
+        return ""
+
 
 class ChatTransport(Protocol):
     """供应商适配器的最小接口；测试用 FakeChatTransport 从同一个口子注入。"""
@@ -78,7 +86,6 @@ def complete(
     temperature: float = 0.2,
     mask_companies: bool = True,
     user_id: str | None = None,
-    session_id: str | None = None,
 ) -> Reply:
     if not messages:
         raise ValueError("messages 不能为空")
@@ -112,7 +119,7 @@ def complete(
     prompt_hash = _digest(prepared)
     logger.info(
         "llm call purpose=%s model=%s prompt_hash=%s prompt_tokens=%d "
-        "completion_tokens=%d latency_ms=%d user=%s session=%s",
+        "completion_tokens=%d latency_ms=%d user=%s",
         purpose,
         settings.llm_model,
         prompt_hash,
@@ -120,7 +127,6 @@ def complete(
         completion_tokens,
         latency_ms,
         user_id or "-",
-        session_id or "-",
     )
     return Reply(
         text=masking.restore_text(raw, mapping),

@@ -178,30 +178,21 @@ def decode_secrets(blob: bytes | None) -> dict[str, str]:
 
 
 def _extract_secrets(stored: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
-    secrets: dict[str, str] = {}
-    counters: dict[str, int] = {}
-    assigned: dict[tuple[str, str], str] = {}
+    book = masking.PlaceholderBook()
 
     def placeholder(kind: str, value: str) -> str:
         if not value or masking.is_placeholder(value):
             return value
-        key = (kind, value)
-        existing = assigned.get(key)
-        if existing is not None:
-            return existing
-        index = counters.get(kind, 0) + 1
-        counters[kind] = index
-        result = f"[{kind}_{index}]"
-        assigned[key] = result
-        secrets[result] = value
-        return result
+        return book.placeholder(kind, value)
 
     basics = stored["basics"]
     for field, kind in _SECRET_KINDS.items():
         basics[field] = placeholder(kind, basics.get(field, ""))
     for item in stored["experience"]:
         item["company"] = placeholder("公司", item.get("company", ""))
-    return stored, secrets
+    for item in stored["education"]:
+        item["school"] = placeholder("学校", item.get("school", ""))
+    return stored, book.mapping
 
 
 def _items(value: Any, field: str, limit: int) -> list[dict[str, Any]]:

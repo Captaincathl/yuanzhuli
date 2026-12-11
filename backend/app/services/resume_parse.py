@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from dataclasses import dataclass
@@ -77,10 +78,8 @@ def parse_resume_text(
         )
 
     # 原文先加密落库：即使模型超时，用户也不必重贴，下一轮可复用。
-    # 换了一段原文就清空旧草稿：否则模型失败时，旧内容会被误当成新原文的解析结果。
+    # 不清空已有 parsed：换原文后模型失败时，用户已保存的内容不该被静默抹掉。
     row.raw_text_enc = crypto.encrypt_text(cleaned)
-    row.parsed = {}
-    row.secrets_enc = None
     row.updated_at = now or utcnow()
     db.commit()
 
@@ -99,7 +98,7 @@ def parse_resume_text(
         masked = masking.mask_text(cleaned)
         return _degraded(masked.text, exc.message)
 
-    masked_text = reply.masked_messages[-1]["content"] if reply.masked_messages else cleaned
+    masked_text = reply.masked_input or cleaned
     try:
         payload = _load_json(reply.text)
         parsed = resume_content.normalize_parsed(payload)
@@ -117,6 +116,7 @@ def parse_resume_text(
     stored, secrets = resume_content.seal_parsed(parsed)
     row.parsed = stored
     row.secrets_enc = secrets
+    row.parsed_text_hash = _text_hash(cleaned)
     row.updated_at = now or utcnow()
     db.commit()
 
@@ -126,16 +126,16 @@ def parse_resume_text(
 
 
 def _cached_draft(row: ResumeProfile, text: str) -> dict[str, Any] | None:
-    """原文一致且已有内容才算命中；换了原文就该重新解析。"""
-    if not row.raw_text_enc or not row.parsed:
+    """原文指纹一致且已有内容才算命中；换了原文就该重新解析。"""
+    if not row.parsed or not row.parsed_text_hash:
         return None
-    try:
-        stored_text = crypto.decrypt_text(row.raw_text_enc)
-    except crypto.DecryptionError:
-        return None
-    if stored_text != text:
+    if row.parsed_text_hash != _text_hash(text):
         return None
     return resume_content.open_parsed(row.parsed, row.secrets_enc)
+
+
+def _text_hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _degraded(masked_text: str, message: str) -> ParseDraft:

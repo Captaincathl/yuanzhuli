@@ -188,6 +188,7 @@ def test_copy_preserves_the_encrypted_secrets(db) -> None:
     copied = copy_resume(db, user.id, source.id, now=NOW + timedelta(minutes=1))
 
     assert copied.secrets_enc == source.secrets_enc
+    assert copied.parsed_text_hash == source.parsed_text_hash
     assert copied.parsed["basics"]["name"] == "[姓名_1]"
 
 

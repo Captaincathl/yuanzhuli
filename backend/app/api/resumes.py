@@ -69,15 +69,9 @@ class ParseOut(BaseModel):
 
 
 def _out(row: ResumeProfile) -> ResumeOut:
-    return ResumeOut(
-        id=row.id,
-        name=row.name,
-        direction=row.direction,
-        is_default=bool(row.is_default),
-        parsed=resume_content.open_parsed(row.parsed, row.secrets_enc),
-        created_at=row.created_at,
-        updated_at=row.updated_at,
-    )
+    out = ResumeOut.model_validate(row)
+    out.parsed = resume_content.open_parsed(row.parsed, row.secrets_enc)
+    return out
 
 
 @router.get("", response_model=ResumeListOut)

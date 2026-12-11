@@ -46,7 +46,7 @@ function openContent(item: Resume): void {
 }
 
 function contentHint(item: Resume): string {
-  return hasParsedContent(item.parsed) ? '已解析' : '未解析'
+  return hasParsedContent(item.parsed) ? '已有内容' : '待填写'
 }
 
 async function onContentSaved(): Promise<void> {
@@ -261,7 +261,7 @@ onBeforeUnmount(() => {
               复制
             </button>
             <button class="text-button" type="button" @click="openContent(item)">
-              解析内容
+              内容
             </button>
             <button class="text-button" type="button" @click="openEdit(item)">编辑</button>
             <button class="text-button danger" type="button" @click="askDelete(item)">

@@ -54,6 +54,8 @@ class ResumeProfile(Base):
     )
     # parsed 里的敏感值只留占位符；真实值加密放这里（AES-256-GCM，见 resume_content）
     secrets_enc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    # parsed 是从哪一版原文解析出来的（sha256）；手改过内容就置空，避免拿旧草稿冒充新原文
+    parsed_text_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=utcnow, server_default=_ROW_CREATED_AT
