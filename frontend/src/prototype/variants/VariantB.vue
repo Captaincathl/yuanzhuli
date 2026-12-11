@@ -327,7 +327,9 @@ const dimLine = Object.entries(lastReport.dims)
   --serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, 'Songti SC', 'Noto Serif SC', serif;
   position: absolute;
   inset: 0;
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: var(--paper);
   color: var(--ink);
   font-family: -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
@@ -404,9 +406,13 @@ textarea {
 }
 
 .b-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  width: 100%;
   max-width: 1120px;
   margin: 0 auto;
-  padding: 54px 32px 120px;
+  padding: 34px 32px 120px;
 }
 .b-eyebrow {
   font-size: 10.5px;
@@ -415,10 +421,10 @@ textarea {
   color: var(--faint);
 }
 .b-title {
-  margin: 16px 0 14px;
+  margin: 12px 0 10px;
   font-family: var(--serif);
-  font-size: 47px;
-  line-height: 1.24;
+  font-size: 43px;
+  line-height: 1.22;
   font-weight: 500;
   letter-spacing: -0.01em;
 }
@@ -436,10 +442,10 @@ textarea {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.65fr);
   gap: 46px;
-  margin-top: 44px;
+  margin-top: 30px;
 }
 .b-card {
-  padding: 30px 32px 26px;
+  padding: 24px 28px 22px;
   border: 1px solid var(--rule);
   background: var(--card);
 }
@@ -459,7 +465,7 @@ textarea {
   text-transform: none;
 }
 .b-doc {
-  padding: 20px 0;
+  padding: 16px 0;
 }
 .b-doc-index {
   font-size: 10.5px;
@@ -673,6 +679,10 @@ textarea {
 
 /* interview */
 .b-room {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  width: 100%;
   max-width: 1100px;
   margin: 0 auto;
   padding: 26px 32px 90px;
@@ -992,7 +1002,30 @@ textarea {
   display: none;
 }
 
+.b-wrap::-webkit-scrollbar,
+.b-room::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.b-wrap::-webkit-scrollbar-thumb,
+.b-room::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: #cfc7b6;
+}
+.b-wrap::-webkit-scrollbar-track,
+.b-room::-webkit-scrollbar-track {
+  background: transparent;
+}
+
 @container (max-width: 760px) {
+  .b-wrap,
+  .b-room {
+    scrollbar-width: none;
+  }
+  .b-wrap::-webkit-scrollbar,
+  .b-room::-webkit-scrollbar {
+    display: none;
+  }
   .b-nav {
     gap: 16px;
     padding: 14px 16px;
@@ -1011,7 +1044,10 @@ textarea {
   }
   .b-title {
     margin: 12px 0;
-    font-size: 33px;
+    font-size: 31px;
+  }
+  .b-title em {
+    display: block;
   }
   .b-lead {
     font-size: 12.5px;
@@ -1127,12 +1163,9 @@ textarea {
   }
   .b-mobile-bar {
     display: flex;
+    flex: none;
     align-items: center;
     gap: 10px;
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
     padding: 9px 14px 13px;
     border-top: 1px solid var(--rule);
     background: var(--paper);

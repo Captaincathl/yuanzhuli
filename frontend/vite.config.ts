@@ -19,6 +19,8 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    // 编辑器原子写入会生成临时目录，Vite 监听到会 EBUSY 崩溃
+    watch: { ignored: ['**/*.tmpdir/**'] },
     proxy: {
       // 开发期把 /api 代理到 FastAPI，避免跨域和 token 裸露在 URL 上
       '/api': {
