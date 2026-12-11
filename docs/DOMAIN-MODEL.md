@@ -82,6 +82,9 @@ stateDiagram-v2
 | **I8** | `insufficient` 的轮不参与维度均分，但在报告里显式列出 | 报告生成 |
 | **I9** | 脱敏映射表**不落库**，只活在单次请求内 | 代码约束，无表可查 |
 | **I10** | 报告与快照同生共死，与档案无关 | 无外键 + 快照 |
+| **I11** | 登出 / 删号 / 检测到令牌重放时，对应 refresh token 立即置 `revoked_at`；已签发的 access token 最多再活 30 分钟 | 轮换链 + 状态机 |
+| **I12** | 验证码一次性、5 分钟过期、连续 5 次失败作废；同一邮箱 60 秒内只发一次 | `login_codes` + 应用层 |
+| **I13** | 限流计数不落库，只活在单进程内存里 | 代码约束，无表可查 |
 
 ## 5. 枚举
 
@@ -102,10 +105,51 @@ stateDiagram-v2
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE users (
+  id                TEXT PRIMARY KEY,
+  email             TEXT NOT NULL UNIQUE,
+  email_verified_at TEXT,
+  status            TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','disabled')),
+  plan              TEXT NOT NULL DEFAULT 'free' CHECK (plan IN ('free','pro')),
+  last_login_at     TEXT,
+  created_at        TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 注册前就要写入（此时还没有 user 行），所以 email 只做普通列，不建外键
+CREATE TABLE login_codes (
   id          TEXT PRIMARY KEY,
-  email       TEXT NOT NULL UNIQUE,
-  plan        TEXT NOT NULL DEFAULT 'free' CHECK (plan IN ('free','pro')),
+  email       TEXT NOT NULL,
+  code_hash   TEXT NOT NULL,                 -- 只存 hash，生成即丢弃明文
+  purpose     TEXT NOT NULL DEFAULT 'login' CHECK (purpose IN ('login','verify_email')),
+  expires_at  TEXT NOT NULL,                 -- 签发 + 5 分钟
+  consumed_at TEXT,                          -- 一次性
+  attempts    INTEGER NOT NULL DEFAULT 0,    -- 满 5 次作废
   created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX ix_login_codes_email ON login_codes(email, created_at DESC);
+
+CREATE TABLE refresh_tokens (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash   TEXT NOT NULL UNIQUE,          -- 同上：库泄露 ≠ 会话被劫持
+  family_id    TEXT NOT NULL,                 -- 轮换链；旧令牌被重放时整条链作废
+  device_label TEXT,
+  ip_hash      TEXT,                          -- 只留 hash，不留明文 IP
+  expires_at   TEXT NOT NULL,
+  revoked_at   TEXT,                          -- 登出 / 删号 / 盗用检测
+  replaced_by  TEXT,
+  last_used_at TEXT,
+  created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX ix_refresh_user_active ON refresh_tokens(user_id) WHERE revoked_at IS NULL;
+
+-- 预留：GitHub / 微信等第三方登录。MVP 不写业务逻辑，只把结构留好
+CREATE TABLE identities (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  provider   TEXT NOT NULL CHECK (provider IN ('github','wechat','email')),
+  subject    TEXT NOT NULL,                   -- 第三方侧唯一 id
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (provider, subject)
 );
 
 CREATE TABLE resume_profiles (
@@ -272,7 +316,25 @@ CREATE TABLE llm_usage_log (
 
 注意 `parsed` 是 JSON 字段，**不要把加密字段塞进 JSON**（JSON 一旦序列化就没法按字段解密）。姓名、手机这些要么拆成独立加密列，要么在 `parsed` 里存占位符、真实值另放 `secrets_enc`。我倾向后者：`parsed` 只放可用于推理的内容，敏感值统一进 `secrets_enc` 一个 BLOB。
 
-## 8. 已知待定（不阻塞建模）
+## 8. 认证与会话
+
+认证看起来是基础设施，但其中两样东西有完整生命周期，必须落库：**验证码**（会过期、会被尝试、会被消费）和**刷新令牌**（会签发、会轮换、会被撤销）。只把它们当配置，就实现不了「登出」和「删号」，而后者是 PRD 里的硬承诺。
+
+| 决策 | 选择 | 理由 |
+| --- | --- | --- |
+| 登录方式 | 邮箱验证码，无密码 | 消除撞库、密码强度、找回密码三件事；代价是依赖邮件可达性 |
+| access token | JWT，30 分钟，无状态，不落库 | 便宜、不需要每请求查库 |
+| refresh token | 落库、可撤销、每次刷新轮换 | 唯一的撤销点；轮换后旧令牌被重用即判定盗用，整条链作废 |
+| 验证码存储 | 只存 hash | 库泄露不等于账号被接管 |
+| 限流 | 单进程内存计数 | SQLite 每次写都要拿库锁，登录接口不该再制造写热点 |
+| 第三方登录 | `identities` 表预留，MVP 不写逻辑 | 程序员群体 GitHub 登录更顺，但国内可达性与回调域名是后话 |
+| 删除账号 | 级联硬删 + 撤销全部 refresh token | PRD 承诺「一键删除」，软删不算实现 |
+
+**为什么 `login_codes` 没有 `user_id` 外键**：验证码在注册前就要签发，此时用户行还不存在。用 email 关联是刻意的，代价是清理任务要按 `created_at` 扫过期行。
+
+**为什么 `refresh_tokens` 存 `family_id`**：轮换机制下，一条刷新链上如果出现「已被替换的令牌又被使用」，说明令牌被窃取过。此时把整条链连带作废，用户被强制重新登录——这是零成本能拿到的最大安全收益。
+
+## 9. 已知待定（不阻塞建模）
 
 1. **报告能否重算**：`debrief_reports` 允许重新生成，但没有版本列。加 `scoring_version` 就够，还是保留历史报告？我倾向只留最新 + 一个 `generated_at`。
 2. **学习计划容量**：`study_plan_days.question_ids` 用 JSON 还是建关联表？首版 JSON 够用，超过 3 个计划再拆。
