@@ -19,6 +19,11 @@ const routes = [
     name: 'resumes',
     component: () => import('@/views/ResumesView.vue'),
   },
+  {
+    path: '/jobs',
+    name: 'jobs',
+    component: () => import('@/views/JobsView.vue'),
+  },
   // 已选定方向 B（编辑台）时的原型入口，保留给设计对照
   {
     path: '/prototype',

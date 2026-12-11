@@ -32,6 +32,6 @@ system prompt 是代码资产，不含用户数据；对它做实体替换反而
 
 ## 影响
 
-- `services/masking.py`、`services/llm.py`、`services/resume_content.py`、`services/resume_parse.py` 是后续所有模型功能的共同底座；06 的面试引擎、04 的 JD 解析都从这里走。
-- `docs/DOMAIN-MODEL.md` 的 I16 与 §7、`GLOSSARY.md` 的占位符/脱敏映射词条同步更新。
+- `services/masking.py`、`services/llm.py`、`services/resume_content.py`、`services/resume_parse.py` 是后续所有模型功能的共同底座；04 的 JD 解析（`services/job_parse.py`）已经复用同一网关，06 的面试引擎也走这里。
+- `docs/DOMAIN-MODEL.md` 的 I16/I17 与 §7、`GLOSSARY.md` 的占位符/脱敏映射词条同步更新。
 - 09 的设置页开关（公司名是否脱敏、查看将发送内容）直接复用 `complete(mask_companies=...)` 与 `Reply.masked_messages`。

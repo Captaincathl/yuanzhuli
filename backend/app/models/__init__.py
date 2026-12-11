@@ -2,10 +2,12 @@
 
 from .auth import Identity, LoginCode, RefreshToken, User
 from .base import new_id, utcnow
+from .job import JobProfile
 from .resume import ResumeProfile
 
 __all__ = [
     "Identity",
+    "JobProfile",
     "LoginCode",
     "RefreshToken",
     "ResumeProfile",

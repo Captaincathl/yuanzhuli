@@ -4,7 +4,7 @@ import { RouterLink } from 'vue-router'
 
 import { useAuthStore } from '@/stores/auth'
 
-defineProps<{ active: 'workbench' | 'resumes' }>()
+defineProps<{ active: 'workbench' | 'resumes' | 'jobs' }>()
 
 const auth = useAuthStore()
 const initial = computed(() => (auth.user?.email[0] ?? '?').toUpperCase())
@@ -23,7 +23,9 @@ const initial = computed(() => (auth.user?.email[0] ?? '?').toUpperCase())
       <RouterLink class="nav-link" :class="{ 'is-on': active === 'resumes' }" to="/resumes">
         简历档案
       </RouterLink>
-      <button type="button" disabled>岗位档案</button>
+      <RouterLink class="nav-link" :class="{ 'is-on': active === 'jobs' }" to="/jobs">
+        岗位档案
+      </RouterLink>
       <button type="button" disabled>复盘</button>
     </nav>
     <div class="nav-right">

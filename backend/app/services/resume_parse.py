@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime
@@ -22,6 +21,7 @@ from sqlalchemy.orm import Session
 from ..models import ResumeProfile, utcnow
 from ..security import crypto
 from . import llm, masking, resume_content
+from .llm_json import load_json_object
 from .resumes import get_resume
 
 logger = logging.getLogger("app.resume_parse")
@@ -100,9 +100,9 @@ def parse_resume_text(
 
     masked_text = reply.masked_input or cleaned
     try:
-        payload = _load_json(reply.text)
+        payload = load_json_object(reply.text)
         parsed = resume_content.normalize_parsed(payload)
-    except (json.JSONDecodeError, resume_content.ResumeInvalid) as exc:
+    except (ValueError, resume_content.ResumeInvalid) as exc:
         logger.warning("resume parse returned unusable json: %s", type(exc).__name__)
         return _degraded(
             masked_text,
@@ -146,20 +146,3 @@ def _degraded(masked_text: str, message: str) -> ParseDraft:
         degraded=True,
         error=message,
     )
-
-
-def _load_json(text: str) -> Any:
-    cleaned = text.strip()
-    if cleaned.startswith("```"):
-        lines = cleaned.splitlines()
-        lines = lines[1:]
-        if lines and lines[-1].strip().startswith("```"):
-            lines = lines[:-1]
-        cleaned = "\n".join(lines).strip()
-    try:
-        return json.loads(cleaned)
-    except json.JSONDecodeError:
-        start, end = cleaned.find("{"), cleaned.rfind("}")
-        if start >= 0 and end > start:
-            return json.loads(cleaned[start : end + 1])
-        raise

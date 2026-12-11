@@ -104,3 +104,58 @@ export interface ParseDraft {
   error: string | null
 }
 
+export type JobStatus = 'todo' | 'applied' | 'interviewing'
+
+export type JobSource = 'text' | 'image'
+
+export interface JdParsed {
+  responsibilities: string[]
+  requirements: string[]
+  keywords: string[]
+}
+
+export interface Job extends JdParsed {
+  id: string
+  company: string
+  title: string
+  source: JobSource
+  status: JobStatus
+  jd_text: string | null
+  created_at: string
+  updated_at: string | null
+}
+
+export interface JobList {
+  items: Job[]
+  limit: number
+  count: number
+}
+
+export interface JobPayload {
+  company: string
+  title: string
+  source?: JobSource
+  status?: JobStatus
+  jd_text?: string | null
+  jd_parsed?: JdParsed
+}
+
+export interface JobPatch {
+  company?: string
+  title?: string
+  status?: JobStatus
+  jd_text?: string | null
+  jd_parsed?: JdParsed
+}
+
+export interface JdDraft {
+  company: string
+  title: string
+  responsibilities: string[]
+  requirements: string[]
+  keywords: string[]
+  masked_text: string
+  degraded: boolean
+  error: string | null
+}
+

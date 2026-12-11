@@ -319,8 +319,9 @@ button:disabled {
   border-top: 1px solid var(--rule);
 }
 
-/* 解析弹窗更高：正文自己滚动，页脚始终可见 */
-.content-dialog .el-dialog__body {
+/* 解析弹窗与岗位弹窗更高：正文自己滚动，页脚始终可见 */
+.content-dialog .el-dialog__body,
+.job-dialog .el-dialog__body {
   max-height: 72vh;
   overflow-y: auto;
   padding-top: 10px;

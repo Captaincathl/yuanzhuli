@@ -1,4 +1,4 @@
-"""迁移是唯一建表入口：`upgrade head` 之后 4 张认证表就位，且可重复执行。"""
+"""迁移是唯一建表入口：`upgrade head` 之后认证、简历、岗位表就位，且可重复执行。"""
 
 from alembic import command
 from sqlalchemy import create_engine, inspect
@@ -13,6 +13,7 @@ AUTH_TABLES = {
     "refresh_tokens",
     "identities",
     "resume_profiles",
+    "job_profiles",
 }
 
 
@@ -38,6 +39,18 @@ def test_resume_profiles_has_the_secrets_column() -> None:
         for column in inspect(create_engine(database_url)).get_columns("resume_profiles")
     }
     assert {"parsed", "raw_text_enc", "secrets_enc", "parsed_text_hash"} <= columns
+
+
+def test_job_profiles_has_the_edit_and_encrypted_columns() -> None:
+    database_url = temp_database_url("job-columns")
+
+    command.upgrade(alembic_config(database_url), "head")
+
+    columns = {
+        column["name"]
+        for column in inspect(create_engine(database_url)).get_columns("job_profiles")
+    }
+    assert {"company_enc", "jd_text_enc", "jd_parsed", "status", "updated_at"} <= columns
 
 
 def test_upgrade_head_is_repeatable() -> None:

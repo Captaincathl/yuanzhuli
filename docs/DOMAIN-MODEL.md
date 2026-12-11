@@ -91,6 +91,7 @@ stateDiagram-v2
 | **I14** | 会话的 `scoring_version` 必须指向一个存在的评分版本；该版本 `active` 或 `retired` 才可被新会话引用 | 外键 + 应用层校验 |
 | **I15** | `rubric_anchors` 不可改、不可删（版本发布后），要改口径就新增版本 | 应用层只允许 INSERT |
 | **I16** | `resume_profiles.parsed` 只存占位符，姓名/手机/邮箱/公司名/学校等真实值只能出现在 `secrets_enc` 的 AES-256-GCM 密文里；主密钥缺失时拒绝写入，不降级为明文 | `app/services/resume_content.py` + `app/security/crypto.py` |
+| **I17** | 岗位档案的公司名与 JD 原文落库前必须加密；`jd_parsed` 里不得出现公司名明文（正文提到公司名时替换为 `[公司]`） | `app/services/jobs.py` + `app/security/crypto.py` |
 
 ## 5. 枚举
 
@@ -179,14 +180,17 @@ CREATE UNIQUE INDEX ux_resume_default ON resume_profiles(user_id)
 CREATE TABLE job_profiles (
   id         TEXT PRIMARY KEY,
   user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  company_enc BLOB,                                     -- 公司名加密，默认不对模型外发
+  company_enc BLOB NOT NULL,                            -- 公司名加密，默认不对模型外发
   title      TEXT NOT NULL,
   source     TEXT NOT NULL CHECK (source IN ('image','text')),
   status     TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo','applied','interviewing')),
-  jd_parsed  TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(jd_parsed)),
+  jd_text_enc BLOB,                                     -- AES-256-GCM，JD 原文
+  jd_parsed  TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(jd_parsed)),  -- 职责/要求/关键词
   deleted_at TEXT,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT
 );
+CREATE INDEX ix_job_profiles_user_active ON job_profiles(user_id) WHERE deleted_at IS NULL;
 
 -- 评分口径：锚点在库里，不在 prompt 里。改口径 = 新增版本，旧版本只读
 CREATE TABLE rubric_versions (
@@ -334,9 +338,10 @@ CREATE TABLE llm_usage_log (
 | --- | --- | --- |
 | 简历原文 `raw_text_enc` | 加密 | 从不外发，只发解析后的摘要 |
 | 公司名 `company_enc`（岗位档案） | 加密 | 默认 `[公司_1]`，用户可开 |
+| JD 原文 `jd_text_enc`（岗位档案） | 加密 | 不整段外发，只发解析后的职责/要求/关键词 |
 | 姓名 / 手机 / 邮箱 / 公司名 / 学校 | `parsed` 内占位符 + `secrets_enc` 加密 | 占位符替换，请求级映射 |
 | 身份证 / 银行卡 / 薪资 | 不进入 `parsed` v1（原文本身加密） | 出站整体替换，绝不外发 |
-| 项目名 / 技术栈 | 明文（`parsed`） | 默认保留 |
+| 项目名 / 技术栈 / JD 关键词 | 明文（`parsed` / `jd_parsed`） | 默认保留 |
 | `llm_usage_log` | 明文，但只有 token 数与用途 | —— |
 
 注意 `parsed` 是 JSON 字段，**不要把加密字段塞进 JSON**（JSON 一旦序列化就没法按字段解密）。姓名、手机这些要么拆成独立加密列，要么在 `parsed` 里存占位符、真实值另放 `secrets_enc`。**v1 采用后者**：`parsed` 只放可用于推理的内容与占位符，真实值统一进 `secrets_enc` 一个 BLOB。
