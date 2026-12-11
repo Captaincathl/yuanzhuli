@@ -9,6 +9,7 @@ OWNER RIGHTS 的 ACL，SQLite 建库文件会被拒（unable to open database fi
 """
 
 import atexit
+import base64
 import os
 import shutil
 from dataclasses import dataclass, field
@@ -24,6 +25,8 @@ TEST_TMP_DIR.mkdir(parents=True, exist_ok=True)
 _RUN_DIR = TEST_TMP_DIR / f"run-{os.getpid()}-{uuid4().hex[:8]}"
 _RUN_DIR.mkdir()
 os.environ["DATABASE_URL"] = f"sqlite:///{(_RUN_DIR / 'test.db').as_posix()}"
+# 落库加密在导入期不读密钥，但任何用例都可能触发；给测试一把固定的 32 字节钥匙。
+os.environ["MASTER_KEY"] = base64.b64encode(b"test-key-test-key-test-key-12345").decode()
 
 atexit.register(shutil.rmtree, _RUN_DIR, ignore_errors=True)
 
@@ -50,6 +53,39 @@ def clear_login_codes(email: str) -> None:
 
     with engine.begin() as connection:
         connection.execute(text("DELETE FROM login_codes WHERE email = :email"), {"email": email})
+
+
+@dataclass
+class FakeChatTransport:
+    """模型供应商的测试替身：记录实际出站内容，按需返回文本或抛错。"""
+
+    reply: str = "{}"
+    error: Exception | None = None
+    prompt_tokens: int = 11
+    completion_tokens: int = 7
+    calls: list[dict[str, object]] = field(default_factory=list)
+
+    def chat(
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, str]],
+        temperature: float,
+        timeout: float,
+        json_mode: bool,
+    ) -> tuple[str, int, int]:
+        self.calls.append(
+            {
+                "model": model,
+                "messages": messages,
+                "temperature": temperature,
+                "timeout": timeout,
+                "json_mode": json_mode,
+            }
+        )
+        if self.error is not None:
+            raise self.error
+        return self.reply, self.prompt_tokens, self.completion_tokens
 
 
 @dataclass

@@ -52,6 +52,8 @@ class ResumeProfile(Base):
     parsed: Mapped[dict[str, Any]] = mapped_column(
         JSON, nullable=False, default=dict, server_default=text("'{}'")
     )
+    # parsed 里的敏感值只留占位符；真实值加密放这里（AES-256-GCM，见 resume_content）
+    secrets_enc: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=utcnow, server_default=_ROW_CREATED_AT

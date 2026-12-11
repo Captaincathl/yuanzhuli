@@ -117,7 +117,7 @@ def test_copy_is_independent_and_does_not_take_over_default(db) -> None:
     assert copied.id != source.id
     assert copied.name == "后端版 副本"
     assert copied.direction == "后端"
-    assert copied.parsed == {"skills": ["python"]}
+    assert copied.parsed["skills"] == ["python"]
     assert copied.is_default == 0
     assert db.get(ResumeProfile, source.id).is_default == 1
 
@@ -131,7 +131,7 @@ def test_copy_is_independent_and_does_not_take_over_default(db) -> None:
     )
     db.refresh(source)
     assert source.name == "后端版"
-    assert source.parsed == {"skills": ["python"]}
+    assert source.parsed["skills"] == ["python"]
 
 
 def test_copy_also_counts_against_the_limit(db) -> None:
@@ -172,6 +172,23 @@ def test_copy_preserves_the_encrypted_raw_text(db) -> None:
     copied = copy_resume(db, user.id, source.id, now=NOW + timedelta(minutes=1))
 
     assert copied.raw_text_enc == b"ciphertext"
+
+
+def test_copy_preserves_the_encrypted_secrets(db) -> None:
+    user = _make_user(db)
+    source = create_resume(
+        db,
+        user.id,
+        name="后端版",
+        parsed={"basics": {"name": "张三", "phone": "13800138000"}},
+        now=NOW,
+    )
+    assert source.secrets_enc is not None
+
+    copied = copy_resume(db, user.id, source.id, now=NOW + timedelta(minutes=1))
+
+    assert copied.secrets_enc == source.secrets_enc
+    assert copied.parsed["basics"]["name"] == "[姓名_1]"
 
 
 def test_concurrent_default_switches_keep_exactly_one_default(db) -> None:

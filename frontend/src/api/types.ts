@@ -27,12 +27,52 @@ export interface ApiErrorBody {
   retry_after_seconds?: number
 }
 
+export interface ResumeBasics {
+  name: string
+  title: string
+  years: number | null
+  location: string
+  phone: string
+  email: string
+}
+
+export interface ResumeProject {
+  name: string
+  role: string
+  period: string
+  summary: string
+  highlights: string[]
+}
+
+export interface ResumeExperience {
+  company: string
+  title: string
+  period: string
+  summary: string
+}
+
+export interface ResumeEducation {
+  school: string
+  major: string
+  degree: string
+  period: string
+}
+
+export interface ResumeParsed {
+  basics: ResumeBasics
+  summary: string
+  skills: string[]
+  projects: ResumeProject[]
+  experience: ResumeExperience[]
+  education: ResumeEducation[]
+}
+
 export interface Resume {
   id: string
   name: string
   direction: string | null
   is_default: boolean
-  parsed: Record<string, unknown>
+  parsed: Partial<ResumeParsed>
   created_at: string
   updated_at: string | null
 }
@@ -47,13 +87,20 @@ export interface ResumeList {
 export interface ResumePayload {
   name: string
   direction?: string | null
-  parsed?: Record<string, unknown>
 }
 
 export interface ResumePatch {
   name?: string
   direction?: string | null
-  parsed?: Record<string, unknown>
+  parsed?: ResumeParsed
   is_default?: boolean
+}
+
+export interface ParseDraft {
+  parsed: ResumeParsed
+  masked_text: string
+  cached: boolean
+  degraded: boolean
+  error: string | null
 }
 

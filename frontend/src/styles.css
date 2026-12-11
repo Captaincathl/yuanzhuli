@@ -319,6 +319,51 @@ button:disabled {
   border-top: 1px solid var(--rule);
 }
 
+/* 解析弹窗更高：正文自己滚动，页脚始终可见 */
+.content-dialog .el-dialog__body {
+  max-height: 72vh;
+  overflow-y: auto;
+  padding-top: 10px;
+}
+
+.resume-dialog .el-textarea__inner {
+  padding: 10px 14px;
+  border: 1px solid var(--rule);
+  border-radius: 0;
+  background: #fffefb;
+  box-shadow: none;
+  color: var(--ink);
+  font: inherit;
+  line-height: 1.7;
+}
+
+.resume-dialog .el-textarea__inner:hover,
+.resume-dialog .el-textarea__inner:focus {
+  border-color: var(--ink);
+  box-shadow: none;
+}
+
+.paper-number .el-input__wrapper {
+  padding: 10px 14px;
+  border: 1px solid var(--rule);
+  border-radius: 0;
+  background: #fffefb;
+  box-shadow: none;
+}
+
+.paper-number .el-input__wrapper:hover,
+.paper-number .el-input__wrapper.is-focus {
+  border-color: var(--ink);
+  box-shadow: none;
+}
+
+.paper-number .el-input__inner {
+  height: 24px;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+
 /* 窄屏用容器查询收成单列（ADR-0006），不维护第二套移动端页面 */
 @container (max-width: 860px) {
   .site-nav {

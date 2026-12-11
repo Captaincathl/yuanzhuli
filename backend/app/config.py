@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_model: str = "deepseek-chat"
     llm_vision_model: str = ""  # 仅用于 JD 截图识别，留空则禁用图片解析
+    llm_timeout_seconds: float = 30.0
 
     # --- 前端 ---
     cors_origins: list[str] = ["http://127.0.0.1:5173", "http://localhost:5173"]

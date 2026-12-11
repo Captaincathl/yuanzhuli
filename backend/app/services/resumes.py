@@ -32,7 +32,9 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..errors import AppError
 from ..models import ResumeProfile, new_id, utcnow
+from . import resume_content
 from .archives import active_count_subquery
+from .resume_content import ResumeInvalid
 
 NAME_MAX = 40
 DIRECTION_MAX = 40
@@ -45,6 +47,7 @@ _COLUMNS = (
     "is_default",
     "raw_text_enc",
     "parsed",
+    "secrets_enc",
     "created_at",
     "updated_at",
 )
@@ -72,11 +75,6 @@ class ResumeLimitExceeded(ResumeError):
             f"简历档案最多 {limit} 份，请先删除或替换一份",
             extra={"limit": limit},
         )
-
-
-class ResumeInvalid(ResumeError):
-    status_code = 422
-    code = "invalid_resume"
 
 
 def list_resumes(db: Session, user_id: str) -> list[ResumeProfile]:
@@ -117,6 +115,7 @@ def create_resume(
     cleaned_name = _clean_name(name)
     cleaned_direction = _clean_direction(direction)
     payload = parsed if parsed is not None else {}
+    stored_parsed, secrets_blob = resume_content.seal_parsed(payload)
     moment = now or utcnow()
     resume_id = new_id()
     count = active_count_subquery(ResumeProfile, user_id)
@@ -131,7 +130,8 @@ def create_resume(
             # 第一份自动成为默认；之后的默认由用户显式切换
             case((count == 0, literal(1)), else_=0),
             literal(None, LargeBinary),
-            literal(payload, JSON),
+            literal(stored_parsed, JSON),
+            literal(secrets_blob, LargeBinary),
             literal(moment, DateTime),
             literal(moment, DateTime),
         ).where(count < settings.resume_limit),
@@ -167,6 +167,7 @@ def copy_resume(
             literal(0, Integer),
             ResumeProfile.raw_text_enc,
             ResumeProfile.parsed,
+            ResumeProfile.secrets_enc,
             literal(moment, DateTime),
             literal(moment, DateTime),
         ).where(
@@ -214,7 +215,7 @@ def update_resume(
     if parsed is not _UNSET:
         if not isinstance(parsed, dict):
             raise ResumeInvalid("parsed 必须是对象")
-        row.parsed = parsed
+        row.parsed, row.secrets_enc = resume_content.seal_parsed(parsed)
         content_changed = True
     if is_default is not _UNSET:
         if is_default and not row.is_default:

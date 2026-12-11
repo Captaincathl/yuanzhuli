@@ -1,4 +1,4 @@
-"""简历档案的路由：列表、建档、改名/编辑、复制、设默认、软删除。"""
+"""简历档案的路由：列表、建档、改名/编辑、解析、复制、设默认、软删除。"""
 
 from datetime import UTC, datetime
 from typing import Any
@@ -8,7 +8,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
 from ..config import settings
 from ..models import ResumeProfile
+from ..services import resume_content, resume_parse
 from ..services import resumes as resume_service
+from ..services.resume_parse import RAW_TEXT_MAX
 from ..services.resumes import DIRECTION_MAX, NAME_MAX
 from .deps import CurrentUser, DbSession
 
@@ -23,6 +25,7 @@ class ResumeIn(BaseModel):
 class ResumePatch(BaseModel):
     name: str | None = Field(default=None, max_length=NAME_MAX)
     direction: str | None = Field(default=None, max_length=DIRECTION_MAX)
+    parsed: dict[str, Any] | None = None
     is_default: bool | None = None
 
 
@@ -52,8 +55,29 @@ class ResumeListOut(BaseModel):
     default_id: str | None
 
 
+class ParseIn(BaseModel):
+    resume_id: str
+    text: str = Field(min_length=1, max_length=RAW_TEXT_MAX)
+
+
+class ParseOut(BaseModel):
+    parsed: dict[str, Any]
+    masked_text: str
+    cached: bool
+    degraded: bool
+    error: str | None
+
+
 def _out(row: ResumeProfile) -> ResumeOut:
-    return ResumeOut.model_validate(row)
+    return ResumeOut(
+        id=row.id,
+        name=row.name,
+        direction=row.direction,
+        is_default=bool(row.is_default),
+        parsed=resume_content.open_parsed(row.parsed, row.secrets_enc),
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
 
 
 @router.get("", response_model=ResumeListOut)
@@ -76,6 +100,18 @@ def create_resume(payload: ResumeIn, user: CurrentUser, db: DbSession) -> Resume
             name=payload.name,
             direction=payload.direction,
         )
+    )
+
+
+@router.post("/parse", response_model=ParseOut)
+def parse_resume(payload: ParseIn, user: CurrentUser, db: DbSession) -> ParseOut:
+    draft = resume_parse.parse_resume_text(db, user.id, payload.resume_id, payload.text)
+    return ParseOut(
+        parsed=draft.parsed,
+        masked_text=draft.masked_text,
+        cached=draft.cached,
+        degraded=draft.degraded,
+        error=draft.error,
     )
 
 

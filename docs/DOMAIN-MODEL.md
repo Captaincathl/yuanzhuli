@@ -90,6 +90,7 @@ stateDiagram-v2
 | **I13** | 限流计数不落库，只活在单进程内存里 | 代码约束，无表可查 |
 | **I14** | 会话的 `scoring_version` 必须指向一个存在的评分版本；该版本 `active` 或 `retired` 才可被新会话引用 | 外键 + 应用层校验 |
 | **I15** | `rubric_anchors` 不可改、不可删（版本发布后），要改口径就新增版本 | 应用层只允许 INSERT |
+| **I16** | `resume_profiles.parsed` 只存占位符，姓名/手机/邮箱/公司名等真实值只能出现在 `secrets_enc` 的 AES-256-GCM 密文里；主密钥缺失时拒绝写入，不降级为明文 | `app/services/resume_content.py` + `app/security/crypto.py` |
 
 ## 5. 枚举
 
@@ -164,7 +165,8 @@ CREATE TABLE resume_profiles (
   direction    TEXT,
   is_default   INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0,1)),
   raw_text_enc BLOB,                                    -- AES-256-GCM，简历原文
-  parsed       TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(parsed)),
+  parsed       TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(parsed)),  -- 只放占位符
+  secrets_enc  BLOB,                                    -- AES-256-GCM，占位符 -> 真实值
   deleted_at   TEXT,
   created_at   TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at   TEXT
@@ -330,12 +332,17 @@ CREATE TABLE llm_usage_log (
 | 数据 | 存储 | 出站给模型 |
 | --- | --- | --- |
 | 简历原文 `raw_text_enc` | 加密 | 从不外发，只发解析后的摘要 |
-| 公司名 `company_enc` | 加密 | 默认 `[公司_1]`，用户可开 |
-| 姓名 / 手机 / 邮箱 / 身份证 | 在 `parsed` JSON 内加密字段 | 占位符替换，请求级映射 |
+| 公司名 `company_enc`（岗位档案） | 加密 | 默认 `[公司_1]`，用户可开 |
+| 姓名 / 手机 / 邮箱 / 身份证 / 银行卡 | `parsed` 内占位符 + `secrets_enc` 加密 | 占位符替换，请求级映射 |
 | 项目名 / 技术栈 | 明文（`parsed`） | 默认保留 |
 | `llm_usage_log` | 明文，但只有 token 数与用途 | —— |
 
-注意 `parsed` 是 JSON 字段，**不要把加密字段塞进 JSON**（JSON 一旦序列化就没法按字段解密）。姓名、手机这些要么拆成独立加密列，要么在 `parsed` 里存占位符、真实值另放 `secrets_enc`。我倾向后者：`parsed` 只放可用于推理的内容，敏感值统一进 `secrets_enc` 一个 BLOB。
+注意 `parsed` 是 JSON 字段，**不要把加密字段塞进 JSON**（JSON 一旦序列化就没法按字段解密）。姓名、手机这些要么拆成独立加密列，要么在 `parsed` 里存占位符、真实值另放 `secrets_enc`。**v1 采用后者**：`parsed` 只放可用于推理的内容与占位符，真实值统一进 `secrets_enc` 一个 BLOB。
+
+两个概念不要混：
+
+- **脱敏映射**：一次出站请求内占位符到真实值的对照表，只在 `llm.complete()` 调用栈里，不落库（I9）。
+- **`secrets_enc`**：档案内容的静态保险柜，让 `parsed` 里只有占位符；它是加密的，不是请求级映射的持久化。
 
 ## 8. 认证与会话
 

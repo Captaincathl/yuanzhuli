@@ -28,6 +28,18 @@ def test_upgrade_head_creates_auth_tables() -> None:
     assert _tables(database_url) >= AUTH_TABLES
 
 
+def test_resume_profiles_has_the_secrets_column() -> None:
+    database_url = temp_database_url("columns")
+
+    command.upgrade(alembic_config(database_url), "head")
+
+    columns = {
+        column["name"]
+        for column in inspect(create_engine(database_url)).get_columns("resume_profiles")
+    }
+    assert {"parsed", "raw_text_enc", "secrets_enc"} <= columns
+
+
 def test_upgrade_head_is_repeatable() -> None:
     database_url = temp_database_url("repeat")
     config = alembic_config(database_url)

@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 
 import { messageOf } from '@/api/errors'
+import { hasParsedContent } from '@/api/resumeContent'
 import {
   copyResume,
   createResume,
@@ -10,6 +11,7 @@ import {
   patchResume,
 } from '@/api/resumes'
 import type { Resume, ResumeList } from '@/api/types'
+import ResumeContentDialog from '@/components/ResumeContentDialog.vue'
 import SiteNav from '@/components/SiteNav.vue'
 
 const listing = ref<ResumeList | null>(null)
@@ -34,6 +36,23 @@ const saving = ref(false)
 const deleting = ref<Resume | null>(null)
 const deleteOpen = ref(false)
 const deleteBusy = ref(false)
+
+const contentOpen = ref(false)
+const contentResume = ref<Resume | null>(null)
+
+function openContent(item: Resume): void {
+  contentResume.value = item
+  contentOpen.value = true
+}
+
+function contentHint(item: Resume): string {
+  return hasParsedContent(item.parsed) ? '已解析' : '未解析'
+}
+
+async function onContentSaved(): Promise<void> {
+  await load()
+  flash('结构化内容已保存到档案')
+}
 
 function flash(message: string): void {
   notice.value = message
@@ -95,12 +114,15 @@ async function save(): Promise<void> {
     if (editing.value) {
       await patchResume(editing.value.id, payload)
       flash(`「${name}」已保存`)
+      dialogOpen.value = false
+      await load()
     } else {
-      await createResume(payload)
-      flash(`「${name}」已建档`)
+      const created = await createResume(payload)
+      flash(`「${name}」已建档，接着粘贴原文或手动填写内容`)
+      dialogOpen.value = false
+      await load()
+      openContent(created)
     }
-    dialogOpen.value = false
-    await load()
   } catch (failure) {
     formError.value = messageOf(failure)
   } finally {
@@ -215,7 +237,8 @@ onBeforeUnmount(() => {
               <span v-if="item.is_default" class="badge">默认</span>
             </div>
             <div class="resume-meta">
-              {{ item.direction || '未标方向' }} · 更新于 {{ formatMoment(item.updated_at) }}
+              {{ item.direction || '未标方向' }} · {{ contentHint(item) }} · 更新于
+              {{ formatMoment(item.updated_at) }}
             </div>
           </div>
           <div class="resume-actions">
@@ -236,6 +259,9 @@ onBeforeUnmount(() => {
               @click="duplicate(item)"
             >
               复制
+            </button>
+            <button class="text-button" type="button" @click="openContent(item)">
+              解析内容
             </button>
             <button class="text-button" type="button" @click="openEdit(item)">编辑</button>
             <button class="text-button danger" type="button" @click="askDelete(item)">
@@ -324,6 +350,12 @@ onBeforeUnmount(() => {
         </button>
       </template>
     </el-dialog>
+
+    <ResumeContentDialog
+      v-model="contentOpen"
+      :resume="contentResume"
+      @saved="onContentSaved"
+    />
   </div>
 </template>
 
