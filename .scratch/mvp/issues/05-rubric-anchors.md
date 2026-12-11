@@ -16,28 +16,39 @@
 
 **做了什么**
 
-- **内容进 Git，一版一个文件**：`backend/app/rubrics/v1.json` 存 15 条锚点（维度 × 分数 × 一句话行为描述）。改口径 = 新增 `v2.json`，不改代码、不写迁移脚本。`load_manifest()` 从打包资源读，文件名与内容里的 `version` 不一致会直接报错。
-- **表结构与领域模型一致**：`app/models/rubric.py` 的 `rubric_versions` / `rubric_anchors`，主键 `(version, dimension, score)`——重复插入在数据库层被拒，不用应用层先查一次再插。
-- **读写口** `app/services/rubric.py`：`publish()` 只 INSERT、`current()` 取生效版本、`get()` 按版本号读（retired 也能读）、`require_scorable()` 拒绝 draft、`seed_default()` 幂等播种。
-- **「发布后只读」用 ORM 事件强制**：`RubricAnchor` 的 `before_update` / `before_delete` 直接抛 `RubricImmutable`。这条规则不能靠「没人会去改」维持，所以拒绝点放在最靠近数据库的地方。
-- **启动时播种**：`lifespan` 里 `seed_default(db)`，已在则原样返回；开发期与测试都靠这一条保证 v1 就位。
-- **同时只留一个生效版本**：发布新的 active 版本时旧版本转 `retired`，但旧版本的锚点一个字不动，`get('v1')` 仍返回 15 条原文。
+- **内容进 Git，一版一个文件**：`backend/app/rubrics/v1.json` 存 15 条锚点（维度 × 分数 × 一句话行为描述），文件里自带 `status`。新增一版 = 放一个 `v2.json` + 重启，`ensure_bundled()` 会把库里没有的版本按顺序播种，不改代码。
+- **表结构与领域模型一致**：`app/models/rubric.py` 的 `rubric_versions` / `rubric_anchors`，`created_at` 用 `TEXT DEFAULT (datetime('now'))`、`status` 有列默认值，与 §6 DDL 对齐；主键 `(version, dimension, score)` 让重复档位在数据库层被拒。
+- **同时只有一个生效版本**：`rubric_versions(status) WHERE status='active'` 上的部分唯一索引。这条不是靠应用层「发布时顺手把旧的设成 retired」维持的——真有人绕过代码写库，数据库也会拒。
+- **读写口** `app/services/rubric.py`：`publish()` 只 INSERT、`activate()` 把草稿转正（已 retired 的不许复活）、`current()` 取生效版本、`get()` 按版本号读（retired 也能读）、`require_scorable()` 拒绝 draft、`ensure_bundled()` 幂等播种。
+- **只读靠 ORM 事件强制执行**：锚点的 `before_update` / `before_delete` 抛 `RubricImmutable`。**版本行也拦**——`before_delete` 只放行 `draft`，因为删一个已发布版本会经 `ON DELETE CASCADE` 静默清空它的 15 条锚点，老会话当场失去尺子。
+- **启动时播种**：`lifespan` 里 `ensure_bundled(db)`，已在的版本原样跳过。
+- **术语进 GLOSSARY**：评分版本 / 评分锚点；DOMAIN-MODEL 增补不变量 I16（同时只有一个 active 版本）。
 
 **为什么锚点不写在 prompt 里**
 
-写在 prompt 里，改一次 prompt 旧分数和新分数就不是同一把尺子了，`scoring_version` 也退化成一个查不出当时标准的空标签。锚点落库 + 版本只读，「第 3 场比第 7 场低 0.8 分」才有意义。
+写在 prompt 里，改一次 prompt 旧分数和新分数就不是同一把尺子，`scoring_version` 也退化成一个查不出当时标准的空标签。锚点落库 + 版本只读，「第 3 场比第 7 场低 0.8 分」才有意义。
+
+**两处刻意的取舍**
+
+- **draft 的锚点也不许改**：不变量只要求「发布后」不可改，这里更严——口径是整份文件读进来的，逐条改草稿只会让库里和 Git 里的内容分叉。草稿要改就整版删掉重发（`before_delete` 放行 draft）。
+- **新版本自动接管**：`ensure_bundled()` 按文件里的 `status` 落库，`active` 会立刻退役旧版本。这是有意的：把 `v2.json` 提交进仓库、部署出去，就等于宣布改口径。新人新会话用 v2，在飞的 v1 会话读到的仍是 v1 原文。
+
+**已知边界（不在本票范围）**
+
+ORM 事件拦的是「用会话改数据」。直接 `db.execute(delete(...))` 的裸 SQL 绕过一切应用层守卫——那是调用方明说要绕过，不是本票要解决的问题；真要兜住得加 SQLite trigger。
 
 **留给 06 / 08 的口子**
 
 - `require_scorable(db, version)`：新会话开场时的校验点（不变量 I14）。
 - `Rubric.anchor(dimension, score)`：评分 prompt 取那一档的原文，不用自己拼字符串。
-- `DIMENSION_LABELS`：三个维度的中文表头，报告与侧栏共用一份。
+- `DIMENSION_LABELS`：三个维度的中文表头，报告与侧栏共用一份，避免两份翻译。
 
 **验证**
 
-- `cd backend && python -m pytest tests/test_rubric.py` → 15 passed（播种、幂等、重复档位被拒、清单缺档/重档/越界被拒、锚点改动与删除被拒、draft 不可评分、新版本不动老版本）。
-- 在临时库上跑一遍启动流程：`/api/health` 正常；`rubric.current()` 返回 `v1 / active`，三维 × 5 档共 15 条，中文无乱码。
+- `cd backend && python -m pytest` → 22 passed（播种、幂等、新增内置版本、重复档位被拒、active 唯一性被拒、清单缺档/重档/越界/未知状态被拒、锚点改与删被拒、已发布版本不可删、草稿可删、draft 不可评分、activate 转正与拒绝复活、新版本不动老版本）。
+- 生成的 DDL 与 DOMAIN-MODEL §6 逐列对照过（TEXT 时戳、status 默认值、CHECK、复合主键、级联外键、部分唯一索引）。
+- 在临时库上跑启动流程：`/api/health` 正常；`rubric.current()` 返回 `v1 / active`，三维 × 5 档共 15 条，中文无乱码。
 
 **待补（合到 main 时）**
 
-本分支从 `cbba99d` 拉出，此时 01 的 Alembic 还未落地。合并后要补一条 revision 建这两张表，并把它从 `create_all` 里摘出去——迁移一旦成为唯一建表入口，`lifespan` 里的 `create_all` 就该删掉。
+本分支从 `cbba99d` 拉出，此时 01 的 Alembic 还未落地。合并后要补一条 revision 建这两张表（含那条部分唯一索引），并把它从 `create_all` 里摘出去。

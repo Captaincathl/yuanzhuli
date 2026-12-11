@@ -16,7 +16,7 @@ async def lifespan(_app: FastAPI):
     # 开发期直接建表；进入 Phase 1 后改用 alembic upgrade head。
     Base.metadata.create_all(bind=engine)
     with SessionLocal() as db:
-        rubric.seed_default(db)  # 内置口径 v1 就位；幂等，已在则不重写
+        rubric.ensure_bundled(db)  # 内置口径就位；幂等，已有的版本不重写
     yield
 
 
