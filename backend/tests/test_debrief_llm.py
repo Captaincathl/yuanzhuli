@@ -84,7 +84,7 @@ def test_narrative_is_masked_before_it_leaves(monkeypatch) -> None:
     fake = FakeTransport(reply)
     monkeypatch.setattr(llm, "_transport", fake)
 
-    narrative = DebriefLLMPort().narrate(report=_report(), job={"title": "后端工程师"})
+    narrative = DebriefLLMPort().narrate(report=_report(), job_title="后端工程师")
 
     sent = str(fake.calls[0]["messages"][-1]["content"])
     assert "13800138000" not in sent
@@ -98,4 +98,4 @@ def test_unusable_json_becomes_retryable_unavailable(monkeypatch) -> None:
     monkeypatch.setattr(llm, "_transport", FakeTransport("不是 JSON"))
 
     with pytest.raises(llm.LLMUnavailable):
-        DebriefLLMPort().narrate(report=_report(), job={})
+        DebriefLLMPort().narrate(report=_report(), job_title="")

@@ -25,7 +25,7 @@ class FakeNarrator:
         self.error = error
         self.calls: list[debrief.Report] = []
 
-    def narrate(self, *, report, job):
+    def narrate(self, *, report, job_title):
         self.calls.append(report)
         if self.error is not None:
             raise self.error
@@ -156,7 +156,8 @@ def test_report_is_generated_once_and_reused(db) -> None:
     assert first.payload["narrative_source"] == "model"
     assert first.payload["scoring_version"] == "v1"
     assert first.payload["total"]["score"] == 3.2
-    assert first.payload["dimensions"][0]["conclusion"] == "模型写的项目深度结论。"
+    assert first.payload["dimensions"][0]["conclusion"].startswith("项目深度 4.0 分")
+    assert "模型写的项目深度结论。" in first.payload["dimensions"][0]["conclusion"]
     assert first.payload["turns"][0]["comment"] == "模型写的逐题点评。"
     assert first.payload["actions"] == ["模型动作一", "模型动作二", "模型动作三"]
     assert first.payload["coverage"][0]["rounds"] == 1
@@ -208,13 +209,16 @@ def test_ongoing_session_has_no_report_yet(db) -> None:
     assert caught.value.code == "report_not_ready"
 
 
-def test_abandoned_session_has_no_report(db) -> None:
+def test_abandoned_session_with_answers_is_reported_as_incomplete(db) -> None:
     session = _seed(db, status="abandoned")
 
-    with pytest.raises(session_service.ReportUnavailable):
-        session_service.report_session(
-            db, session.user_id, session.id, now=NOW, port=FakeNarrator()
-        )
+    view = session_service.report_session(
+        db, session.user_id, session.id, now=NOW, port=FakeNarrator()
+    )
+
+    assert view.payload["incomplete"] is True
+    assert view.payload["session_status"] == "abandoned"
+    assert view.payload["total"]["score"] is not None
 
 
 def test_incomplete_session_is_marked_in_the_report(db) -> None:

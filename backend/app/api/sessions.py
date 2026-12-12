@@ -154,6 +154,7 @@ class ReportInsufficientTurnOut(BaseModel):
 
 class ReportTurnOut(BaseModel):
     round: int
+    counted: bool
     question: str
     answer: str
     quality: str
@@ -200,7 +201,6 @@ class ReportOut(BaseModel):
     insufficient_turns: list[ReportInsufficientTurnOut]
     turns: list[ReportTurnOut]
     actions: list[str]
-    weak_dimensions: list[str]
 
 
 def _turn_out(turn: Turn) -> TurnOut:

@@ -199,8 +199,8 @@ def test_dimension_without_evidence_shows_insufficient_and_no_score() -> None:
     assert technical.score is None
     assert technical.insufficient is True
     assert "信息不足" in technical.conclusion
-    # 只算有分的维度，总分仍能给出，并如实记录参与维度数。
-    assert report.total.score == 4.0
+    # 总分只在三维都有分时计算；缺一个维度就留空，不拿有分维度凑。
+    assert report.total.score is None
     assert report.total.dimension_count == 1
 
 
@@ -223,6 +223,63 @@ def test_scored_dimension_without_a_quote_is_downgraded_to_insufficient() -> Non
     assert communication.insufficient is True
     assert report.total.score is None
     assert "没有取到可计分的证据" in debrief.to_payload(report)["total"]["note"]
+
+
+def test_insufficient_turn_does_not_enter_the_structure_mean_either() -> None:
+    report = _report(
+        [
+            _turn(
+                1,
+                point_id="p-2",
+                dimension="communication",
+                quality="answered",
+                structure_score=5,
+                evidence=("我先说结论，再给依据",),
+            ),
+            _turn(
+                2,
+                point_id="p-2",
+                dimension="communication",
+                quality="answered",
+                structure_score=2,
+                evidence=("这里只有一句没有证据的补充",),
+                insufficient=True,
+            ),
+        ]
+    )
+
+    communication = next(item for item in report.dimensions if item.dimension == "communication")
+    assert communication.score == 5.0
+    assert communication.turn_count == 1
+    assert [item.turn_idx for item in report.insufficient_turns] == [2]
+
+def test_report_rounds_count_only_the_turns_that_were_counted() -> None:
+    report = _report(
+        [
+            _turn(
+                0,
+                point_id="p-0",
+                dimension="project_depth",
+                quality="too_short",
+                answer="嗯",
+            ),
+            _turn(
+                1,
+                point_id="p-0",
+                dimension="project_depth",
+                score=4,
+                evidence=("我把 P99 压到 120ms",),
+            ),
+        ]
+    )
+
+    payload = debrief.to_payload(report)
+    first, second = payload["turns"]
+    assert first["round"] == 1
+    assert first["counted"] is False
+    assert second["round"] == 1
+    assert second["counted"] is True
+    assert payload["dimensions"][0]["evidence"][0]["round"] == 1
 
 
 def test_each_scored_dimension_quotes_an_answer_and_points_at_the_round() -> None:
@@ -351,7 +408,6 @@ def test_actions_are_exactly_three_and_focus_the_weakest_dimension() -> None:
     assert len(report.actions) == 3
     assert len(set(report.actions)) == 3
     assert any("技术准确性" in action for action in report.actions)
-    assert report.weak_dimensions[0] == "technical"
 
 
 def test_insufficient_turns_distinguish_a_scored_answer_from_a_skip() -> None:
@@ -419,7 +475,8 @@ def test_apply_narrative_uses_model_text_but_keeps_our_evidence() -> None:
     report = debrief.apply_narrative(base, narrative)
 
     technical = next(item for item in report.dimensions if item.dimension == "technical")
-    assert technical.conclusion == "技术细节还停在名词层，追问下没有落到实现。"
+    assert technical.conclusion.startswith("技术准确性 2.0 分")
+    assert "技术细节还停在名词层" in technical.conclusion
     assert technical.evidence[0].quote == "原话二"
     assert report.turns[0].comment == "这一轮只说了用什么，没有说为什么。"
     assert report.actions[0] == "把缓存一致性重写成 3 句话：问题、方案、验证。"

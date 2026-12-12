@@ -79,7 +79,7 @@ stateDiagram-v2
 | **I2** | 会话创建后 `resume_snapshot` / `job_snapshot` 只读 | 只写入一次，更新接口不存在 |
 | **I3** | 单个考核点 `layers_used ≤ target_layers ≤ 3`，且同一时刻只有一个进行中的追问 | 状态机校验 |
 | **I4** | 有分必有证据：`insufficient=0` 时 `score` 与 `evidence` 均非空；`insufficient=1` 时 `score` 必为 NULL | 表级 CHECK |
-| **I5** | 维度分 = 该维度所有轮的均值；「表达结构」取 `structure_score` 均值；总分 = 三维等权平均 | 报告生成 |
+| **I5** | 维度分 = 该维度所有有分轮的均值（信息不足的轮不参与）；「表达结构」取 `structure_score` 均值；三个维度都有分时总分 = 三维等权平均，缺一个维度则总分留空 | 报告生成 |
 | **I6** | 只有 `rounds_used ≥ min_rounds` 才允许 `finished` | 状态迁移守卫 |
 | **I7** | 额度在会话**首次创建**时扣一次；续答、重算报告都不再扣 | 创建事务 + `quota_charged` 标记 |
 | **I8** | `insufficient` 的轮不参与维度均分，但在报告里显式列出 | 报告生成 |
@@ -273,13 +273,15 @@ CREATE TABLE turns (
 );
 
 CREATE TABLE debrief_reports (
-  id           TEXT PRIMARY KEY,
-  session_id   TEXT NOT NULL UNIQUE REFERENCES interview_sessions(id) ON DELETE CASCADE,
-  dimensions   TEXT NOT NULL CHECK (json_valid(dimensions)),  -- 三维结论 + 证据引用
-  coverage     TEXT NOT NULL CHECK (json_valid(coverage)),     -- 考核点覆盖表
-  improvements TEXT NOT NULL CHECK (json_valid(improvements)),-- 3 条改进动作
-  incomplete   INTEGER NOT NULL DEFAULT 0 CHECK (incomplete IN (0,1)),
-  generated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  id              TEXT PRIMARY KEY,
+  session_id      TEXT NOT NULL UNIQUE REFERENCES interview_sessions(id) ON DELETE CASCADE,
+  scoring_version TEXT NOT NULL,                       -- 本场报告用的那把尺子
+  status          TEXT NOT NULL DEFAULT 'basic'
+                  CHECK (status IN ('basic','model')),  -- 人话是否已由模型生成
+  payload         TEXT NOT NULL CHECK (json_valid(payload)),
+  -- payload 一次装完：三维结论 + 引用原话、4 个考核点覆盖表、信息不足清单、
+  -- 逐题点评、3 条改进动作；回看报告不再调用模型。
+  generated_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE questions (

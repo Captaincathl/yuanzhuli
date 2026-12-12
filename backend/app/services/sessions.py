@@ -73,7 +73,7 @@ class ReportUnavailable(AppError):
     code = "report_unavailable"
 
     def __init__(self) -> None:
-        super().__init__("这一场没有答满下限，已按放弃处理，没有复盘报告")
+        super().__init__("这一场没有答过任何一轮，没有可复盘的证据")
 
 
 @dataclass(frozen=True)
@@ -431,14 +431,15 @@ def recent_sessions(
     limit: int = 5,
     now: datetime | None = None,
 ) -> list[SessionView]:
-    """工作台的「最近完成」：只列已结束的场次，报告可回看。"""
+    """工作台的「最近完成」：已结束或已放弃但答过题的场次，报告可回看。"""
     moment = now or utcnow()
     rows = list(
         db.scalars(
             select(InterviewSession)
             .where(
                 InterviewSession.user_id == user_id,
-                InterviewSession.status == "finished",
+                InterviewSession.status.in_(("finished", "abandoned")),
+                InterviewSession.rounds_used > 0,
             )
             .order_by(InterviewSession.ended_at.desc())
             .limit(limit)
@@ -447,7 +448,7 @@ def recent_sessions(
     views: list[SessionView] = []
     for row in rows:
         _settle_time(db, row, moment)
-        if row.status == "finished":
+        if row.status in {"finished", "abandoned"}:
             views.append(_view(db, row))
     return views
 
@@ -471,8 +472,9 @@ def report_session(
     session = view.session
     if session.status == "ongoing":
         raise ReportNotReady(max(session.min_rounds - session.rounds_used, 0))
-    if session.status == "abandoned":
+    if session.status == "abandoned" and not view.turns:
         raise ReportUnavailable()
+    report_incomplete = bool(session.incomplete) or session.status == "abandoned"
 
     row = db.scalar(select(DebriefReport).where(DebriefReport.session_id == session.id))
     if row is not None and row.status == "model":
@@ -483,11 +485,15 @@ def report_session(
         points=view.points,
         turns=view.turns,
         generated_at=moment,
+        incomplete=report_incomplete,
     )
     payload = debrief.to_payload(base)
     selected = port or default_debrief_port()
     try:
-        narrative = selected.narrate(report=base, job=_job_context(session.job_snapshot))
+        narrative = selected.narrate(
+            report=base,
+            job_title=str(session.job_snapshot.get("title") or ""),
+        )
     except AppError as exc:
         # 模型不可用不挡报告：基础结论照出，下次回看再补人话。
         logger.warning("复盘叙述降级 session=%s code=%s", session.id, exc.code)

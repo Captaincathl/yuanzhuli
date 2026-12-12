@@ -87,7 +87,6 @@ class TurnReview:
 
 @dataclass(frozen=True)
 class Report:
-    session_id: str
     scoring_version: str
     session_status: str
     incomplete: bool
@@ -97,7 +96,6 @@ class Report:
     insufficient_turns: tuple[InsufficientTurn, ...]
     turns: tuple[TurnReview, ...]
     actions: tuple[str, ...]
-    weak_dimensions: tuple[str, ...]
     generated_at: datetime
     narrative_source: str = "basic"
 
@@ -115,7 +113,7 @@ class Narrator(Protocol):
     """复盘叙述端口；测试注入确定性假实现，生产实现走 llm.complete。"""
 
     def narrate(
-        self, *, report: Report, job: Mapping[str, object]
+        self, *, report: Report, job_title: str
     ) -> Narrative: ...
 
 
@@ -125,6 +123,7 @@ def build_report(
     points: Sequence[AssessmentPoint],
     turns: Sequence[Turn],
     generated_at: datetime,
+    incomplete: bool | None = None,
 ) -> Report:
     ordered_points = sorted(points, key=lambda point: point.idx)
     ordered_turns = sorted(turns, key=lambda turn: turn.idx)
@@ -132,23 +131,26 @@ def build_report(
         _dimension_result(dimension, ordered_turns) for dimension in DIMENSIONS
     )
     used = tuple(item for item in dimensions if item.score is not None)
+    # I5：总分只在三个维度都有分时按三维等权平均；缺一个维度就留空，不拿有分维度凑总分。
     total = TotalResult(
-        score=round(sum(item.score or 0 for item in used) / len(used), 1) if used else None,
+        score=(
+            round(sum(item.score or 0 for item in used) / len(DIMENSIONS), 1)
+            if len(used) == len(DIMENSIONS)
+            else None
+        ),
         dimension_count=len(used),
     )
     weak = _weak_dimensions(dimensions)
     return Report(
-        session_id=session.id,
         scoring_version=session.scoring_version,
         session_status=session.status,
-        incomplete=bool(session.incomplete),
+        incomplete=bool(session.incomplete) if incomplete is None else incomplete,
         total=total,
         dimensions=dimensions,
         coverage=_coverage(ordered_points, ordered_turns),
         insufficient_turns=_insufficient_turns(ordered_turns),
         turns=tuple(_turn_review(turn) for turn in ordered_turns),
         actions=tuple(_basic_actions(weak, ordered_turns)),
-        weak_dimensions=weak,
         generated_at=generated_at,
     )
 
@@ -169,8 +171,8 @@ def apply_narrative(report: Report, narrative: Narrative) -> Report:
         and key in _turn_idxs(report)
     }
     dimensions = tuple(
-        replace(item, conclusion=conclusions.get(item.dimension, item.conclusion))
-        if item.score is not None
+        _with_model_conclusion(item, conclusions[item.dimension])
+        if item.score is not None and item.dimension in conclusions
         else item
         for item in report.dimensions
     )
@@ -195,12 +197,12 @@ def to_payload(report: Report) -> dict[str, object]:
     available = report.total.dimension_count
     if available == 0:
         note = "本场没有取到可计分的证据，总分留空，三个维度分别说明信息不足。"
-    elif available == 3:
+    elif available == len(DIMENSIONS):
         note = "三个维度等权平均，总分只作辅助展示。"
     else:
-        note = f"仅 {available} 个维度有分，总分按有分维度等权平均，只作辅助展示。"
+        note = "有维度信息不足，总分不计算；维度分照常展示，信息不足的维度不计分。"
+    rounds = _round_numbers(report.turns)
     return {
-        "session_id": report.session_id,
         "scoring_version": report.scoring_version,
         "session_status": report.session_status,
         "incomplete": report.incomplete,
@@ -221,7 +223,7 @@ def to_payload(report: Report) -> dict[str, object]:
                 "conclusion": item.conclusion,
                 "evidence": [
                     {
-                        "round": ref.turn_idx + 1,
+                        "round": rounds[ref.turn_idx],
                         "quote": ref.quote,
                         "question": ref.question,
                     }
@@ -245,7 +247,7 @@ def to_payload(report: Report) -> dict[str, object]:
         ],
         "insufficient_turns": [
             {
-                "round": item.turn_idx + 1,
+                "round": rounds[item.turn_idx],
                 "question": item.question,
                 "reason": item.reason,
                 "note": item.note,
@@ -254,7 +256,8 @@ def to_payload(report: Report) -> dict[str, object]:
         ],
         "turns": [
             {
-                "round": turn.idx + 1,
+                "round": rounds[turn.idx],
+                "counted": turn.quality != "too_short",
                 "question": turn.question,
                 "answer": turn.answer,
                 "quality": turn.quality,
@@ -268,7 +271,6 @@ def to_payload(report: Report) -> dict[str, object]:
             for turn in report.turns
         ],
         "actions": list(report.actions),
-        "weak_dimensions": list(report.weak_dimensions),
     }
 
 
@@ -285,7 +287,8 @@ def _dimension_result(dimension: str, turns: Sequence[Turn]) -> DimensionResult:
     if score is None:
         conclusion = "信息不足：这一维度没有取到可引用的原话，本场不计分。"
     else:
-        conclusion = f"{label} {score:.1f} 分（{_band(score)}）：{_fallback_sentence(score)}"
+        band, sentence = _band_description(score)
+        conclusion = f"{label} {score:.1f} 分（{band}）：{sentence}"
     return DimensionResult(
         dimension=dimension,
         label=label,
@@ -298,7 +301,8 @@ def _dimension_result(dimension: str, turns: Sequence[Turn]) -> DimensionResult:
 
 
 def _turn_score(turn: Turn, dimension: str) -> int | None:
-    if turn.quality not in (None, "answered"):
+    if turn.quality not in (None, "answered") or turn.insufficient:
+        # 信息不足的轮不参与任何维度均分，表达结构也一样。
         return None
     if dimension == "communication":
         # 表达结构取单独的结构分列，不拿该维度考核点的分数凑。
@@ -411,7 +415,10 @@ def _weak_dimensions(dimensions: Sequence[DimensionResult]) -> tuple[str, ...]:
 
 
 def _basic_actions(weak: Sequence[str], turns: Sequence[Turn]) -> list[str]:
-    labels = [DIMENSION_LABELS[item] for item in weak] or ["项目深度", "表达结构"]
+    labels = [DIMENSION_LABELS[item] for item in weak] or [
+        DIMENSION_LABELS["project_depth"],
+        DIMENSION_LABELS["communication"],
+    ]
     weakest = labels[0]
     insufficient = sum(
         1 for turn in turns if turn.insufficient and turn.quality != "too_short"
@@ -449,19 +456,34 @@ def _turn_idxs(report: Report) -> set[int]:
     return {turn.idx for turn in report.turns}
 
 
-def _band(score: float) -> str:
-    band = int(score + 0.5)
-    return {5: "证据充分", 4: "较扎实", 3: "基本达标", 2: "偏弱", 1: "明显不足"}.get(
-        band, "基本达标"
+def _with_model_conclusion(item: DimensionResult, text: str) -> DimensionResult:
+    """模型只加一句人话；分数与档位由我们写在前面，避免模型把分数说反。"""
+    band, _ = _band_description(item.score or 0)
+    return replace(
+        item,
+        conclusion=f"{item.label} {item.score:.1f} 分（{band}）：{text}",
     )
 
 
-def _fallback_sentence(score: float) -> str:
+def _round_numbers(turns: Sequence[TurnReview]) -> dict[int, int]:
+    """轮次按「计入的轮」编号；过短回答是同一轮的补答，不占新轮次。"""
+    mapping: dict[int, int] = {}
+    counted = 0
+    for turn in turns:
+        if turn.quality == "too_short":
+            mapping[turn.idx] = counted + 1
+        else:
+            counted += 1
+            mapping[turn.idx] = counted
+    return mapping
+
+
+def _band_description(score: float) -> tuple[str, str]:
     band = int(score + 0.5)
     return {
-        5: "能拿出具体做法和结果，追问下也守得住细节。",
-        4: "关键取舍讲得清楚，个别数字还能再落到口径。",
-        3: "方向说得出来，但证据集中在过程，结果与复盘偏薄。",
-        2: "更多是在描述职责，缺少可核对的取舍与结果。",
-        1: "目前只有结论性表述，还没有能支撑结论的细节。",
-    }.get(band, "方向说得出来，但证据还可以更具体。")
+        5: ("证据充分", "能拿出具体做法和结果，追问下也守得住细节。"),
+        4: ("较扎实", "关键取舍讲得清楚，个别数字还能再落到口径。"),
+        3: ("基本达标", "方向说得出来，但证据集中在过程，结果与复盘偏薄。"),
+        2: ("偏弱", "更多是在描述职责，缺少可核对的取舍与结果。"),
+        1: ("明显不足", "目前只有结论性表述，还没有能支撑结论的细节。"),
+    }.get(band, ("基本达标", "方向说得出来，但证据还可以更具体。"))

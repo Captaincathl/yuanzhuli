@@ -42,6 +42,7 @@ export interface ReportInsufficientTurn {
 
 export interface ReportTurn {
   round: number
+  counted: boolean
   question: string
   answer: string
   quality: string
@@ -82,7 +83,6 @@ export interface DebriefReport {
   insufficient_turns: ReportInsufficientTurn[]
   turns: ReportTurn[]
   actions: string[]
-  weak_dimensions: string[]
 }
 
 export async function fetchReport(sessionId: string): Promise<DebriefReport> {

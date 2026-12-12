@@ -261,7 +261,12 @@ onMounted(async () => {
                   <span class="ongoing-meta">
                     已答 {{ item.rounds_used }} 轮 · {{ formatDate(item.ended_at ?? item.started_at) }}
                   </span>
-                  <span v-if="item.incomplete" class="ongoing-meta">按未完成收尾，结论仍然可看</span>
+                  <span v-if="item.status === 'abandoned'" class="ongoing-meta">
+                    未完成 · 已放弃，已答部分仍可回看
+                  </span>
+                  <span v-else-if="item.incomplete" class="ongoing-meta">
+                    按未完成收尾，结论仍然可看
+                  </span>
                 </RouterLink>
               </li>
             </ul>

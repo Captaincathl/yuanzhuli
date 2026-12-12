@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
 from typing import Any
 
 from . import debrief, llm
@@ -28,13 +27,13 @@ _SYSTEM = """你是模拟面试的复盘编辑，负责把已经算好的分数�
 
 class DebriefLLMPort:
     def narrate(
-        self, *, report: debrief.Report, job: Mapping[str, object]
+        self, *, report: debrief.Report, job_title: str
     ) -> debrief.Narrative:
         reply = llm.complete(
             purpose="debrief",
             messages=[
                 {"role": "system", "content": _SYSTEM},
-                {"role": "user", "content": _brief(report, job)},
+                {"role": "user", "content": _brief(report, job_title)},
             ],
             json_mode=True,
             temperature=0.3,
@@ -47,10 +46,10 @@ class DebriefLLMPort:
         )
 
 
-def _brief(report: debrief.Report, job: Mapping[str, object]) -> str:
+def _brief(report: debrief.Report, job_title: str) -> str:
     return json.dumps(
         {
-            "job": str(job.get("title") or ""),
+            "job": job_title,
             "dimensions": [
                 {
                     "dimension": item.dimension,

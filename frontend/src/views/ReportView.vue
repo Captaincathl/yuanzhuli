@@ -15,13 +15,11 @@ const error = ref('')
 
 const roomPath = computed(() => ({ name: 'interview', params: { id: sessionId.value } }))
 
-const DIMENSION_LABELS: Record<string, string> = {
-  project_depth: '项目深度',
-  technical: '技术准确性',
-  communication: '表达结构',
-}
+const DIMENSION_LABELS = computed<Record<string, string>>(() =>
+  Object.fromEntries((report.value?.dimensions ?? []).map((item) => [item.dimension, item.label])),
+)
 
-const RESUME_LABEL: Record<string, string> = {
+const QUALITY_LABELS: Record<string, string> = {
   skipped: '跳过',
   off_topic: '跑题',
   unknown: '无法判断',
@@ -60,14 +58,14 @@ function turnScoreLabel(turn: ReportTurn): string {
   }
   const parts: string[] = []
   if (turn.score !== null) {
-    parts.push(`${DIMENSION_LABELS[turn.dimension ?? ''] ?? '维度'} ${turn.score} 分`)
+    parts.push(`${DIMENSION_LABELS.value[turn.dimension ?? ''] ?? '维度'} ${turn.score} 分`)
   }
   if (turn.structure_score !== null) parts.push(`结构 ${turn.structure_score} 分`)
   return parts.length ? parts.join(' · ') : '已作答'
 }
 
 function reasonLabel(reason: string): string {
-  return RESUME_LABEL[reason] ?? reason
+  return QUALITY_LABELS[reason] ?? reason
 }
 
 function scrollToTurn(round: number): void {
@@ -232,7 +230,9 @@ onMounted(load)
         <p class="section-label">逐题点评</p>
         <details v-for="turn in report.turns" :id="`turn-${turn.round}`" :key="turn.round" class="turn-card">
           <summary>
-            <span class="turn-round">第 {{ turn.round }} 轮</span>
+            <span class="turn-round">
+              第 {{ turn.round }} 轮<span v-if="!turn.counted" class="turn-uncounted">补答 · 未计入</span>
+            </span>
             <span class="turn-question">{{ turn.question }}</span>
             <span class="turn-score">{{ turnScoreLabel(turn) }}</span>
           </summary>
@@ -661,6 +661,13 @@ onMounted(load)
   color: var(--faint);
   font-size: 10.5px;
   letter-spacing: 0.08em;
+}
+
+.turn-uncounted {
+  display: block;
+  color: var(--accent);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
 }
 
 .turn-question {

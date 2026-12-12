@@ -46,7 +46,7 @@ class FakeNarrator:
         self.error = error
         self.calls = 0
 
-    def narrate(self, *, report, job):
+    def narrate(self, *, report, job_title):
         self.calls += 1
         if self.error is not None:
             raise self.error
