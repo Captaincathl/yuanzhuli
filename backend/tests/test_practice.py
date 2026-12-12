@@ -247,6 +247,20 @@ def test_progress_counts_only_today(db) -> None:
     assert progress.remaining == max(progress.target - 2, 0)
 
 
+def test_progress_counts_questions_not_clicks(db) -> None:
+    """同一道题今天标两次（先不会、再会）仍是一道——进度数的是题，不是点击。"""
+    user_id = _user(db, "clicks@example.com")
+    seeded = practice.list_questions(db)
+    now = datetime.now(UTC).replace(tzinfo=None)
+
+    practice.record_result(db, user_id, seeded[0].id, "unknown", now=now)
+    practice.record_result(db, user_id, seeded[0].id, "known", now=now)
+
+    assert practice.progress_today(db, user_id, now=now).done == 1
+    # 记录本身是流水，两条都留着
+    assert len(practice.recent_records(db, user_id)) == 2
+
+
 def test_progress_resets_across_the_day_boundary(db) -> None:
     user_id = _user(db, "boundary@example.com")
     seeded = practice.list_questions(db)
@@ -286,6 +300,39 @@ def test_progress_endpoint_reports_target_and_done(client: TestClient) -> None:
     assert body["done"] == 1
     assert body["target"] == settings.practice_daily_target
     assert body["date"] == practice.local_today().isoformat()
+
+
+def test_content_rejects_too_many_or_too_few_points() -> None:
+    base = {
+        "id": "q-x",
+        "direction": "backend",
+        "kind": "bagu",
+        "difficulty": 1,
+        "stem": "题面",
+    }
+
+    too_many = {**base, "reference_points": [f"要点第 {i} 条" for i in range(6)]}
+    with pytest.raises(practice.InvalidQuestionContent, match="要点"):
+        practice._validate_item(too_many)
+
+    too_few = {**base, "reference_points": ["只有一条要点"]}
+    with pytest.raises(practice.InvalidQuestionContent, match="要点"):
+        practice._validate_item(too_few)
+
+
+def test_content_rejects_bool_difficulty() -> None:
+    """`True in (1, 2, 3)` 为真；JSON 里写 true 不算难度 1。"""
+    item = {
+        "id": "q-y",
+        "direction": "backend",
+        "kind": "bagu",
+        "difficulty": True,
+        "stem": "题面",
+        "reference_points": ["第一条要点", "第二条要点", "第三条要点"],
+    }
+
+    with pytest.raises(practice.InvalidQuestionContent, match="难度"):
+        practice._validate_item(item)
 
 
 # --- 空状态 ---------------------------------------------------------------

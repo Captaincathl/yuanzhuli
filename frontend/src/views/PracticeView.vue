@@ -46,6 +46,7 @@ const marked = ref<PracticeResult | null>(null)
 const marking = ref(false)
 
 const current = computed<Question | null>(() => items.value[cursor.value] ?? null)
+const target = computed(() => progress.value?.target ?? 3)
 
 const canReveal = computed(() => answer.value.trim().length > 0)
 const progressPercent = computed(() => {
@@ -60,6 +61,7 @@ const DIFFICULTIES = [1, 2, 3]
 async function loadQuestions(): Promise<void> {
   loading.value = true
   loadError.value = ''
+  notice.value = '' // 换筛选后旧题的「已记为…」不该留在新题上
   try {
     const listing = await fetchQuestions({
       direction: direction.value,
@@ -154,7 +156,7 @@ onMounted(async () => {
         </div>
         <div class="today" aria-label="今日刷题进度">
           <span class="today-value">{{ progress?.done ?? 0 }}</span>
-          <span class="today-limit">/ {{ progress?.target ?? 3 }}</span>
+          <span class="today-limit">/ {{ target }}</span>
           <span class="today-label">今日已完成</span>
         </div>
       </header>
@@ -233,7 +235,7 @@ onMounted(async () => {
 
           <div v-else-if="total === 0" class="empty-state">
             <strong>题库还没铺满</strong>
-            <span>内置的 30 道题应该在首次启动时入库；如果这里是空的，说明服务端种子没跑到。</span>
+            <span>内置题应该在首次启动时入库；如果这里是空的，说明服务端种子没跑到。</span>
           </div>
 
           <div v-else-if="!items.length" class="empty-state">
@@ -330,7 +332,7 @@ onMounted(async () => {
               <span :style="{ width: `${progressPercent}%` }" />
             </div>
             <p class="side-copy">
-              {{ progress?.done ?? 0 }} / {{ progress?.target ?? 3 }} 题
+              {{ progress?.done ?? 0 }} / {{ target }} 题
               <template v-if="progress && !progress.reached">
                 ，还剩 {{ progress.remaining }} 题。
               </template>
@@ -360,7 +362,7 @@ onMounted(async () => {
     </main>
 
     <footer class="practice-footer">
-      <span>题库 · 30 道，八股 : 场景 = 6 : 4</span>
+      <span>题库 · {{ total }} 道，八股 : 场景 = 6 : 4</span>
       <span>猿助力 · MVP</span>
     </footer>
   </div>

@@ -18,10 +18,24 @@ const resumeFailed = ref(false)
 
 const practice = ref<PracticeProgress | null>(null)
 const practiceFailed = ref(false)
+const practiceTarget = computed(() => practice.value?.target ?? 3)
 
 const now = new Date()
-const weekday = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][now.getDay()]
-const dateLabel = `${now.getFullYear()} 年 ${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${weekday}`
+const browserWeekday = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+const browserDateLabel = `${now.getFullYear()} 年 ${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${browserWeekday[now.getDay()]}`
+
+/** 服务端按应用时区算出的日期优先：否则浏览器时区与后端不同时，页面会差一天。 */
+function labelOfDate(iso: string): string | null {
+  const parts = iso.split('-').map(Number)
+  if (parts.length !== 3 || parts.some((part) => !Number.isInteger(part))) return null
+  const [year, month, day] = parts
+  const weekday = browserWeekday[new Date(Date.UTC(year, month - 1, day)).getUTCDay()]
+  return `${year} 年 ${month} 月 ${day} 日 · ${weekday}`
+}
+
+const dateLabel = computed(
+  () => (practice.value ? labelOfDate(practice.value.date) : null) ?? browserDateLabel,
+)
 
 const defaultResume = computed(
   () => resumes.value.find((item) => item.is_default) ?? resumes.value[0] ?? null,
@@ -147,7 +161,7 @@ onMounted(async () => {
           <section v-if="!practiceFailed" class="note-card">
             <p class="note-head">
               <span>今日刷题</span>
-              <span>{{ practice?.done ?? 0 }} / {{ practice?.target ?? 3 }}</span>
+              <span>{{ practice?.done ?? 0 }} / {{ practiceTarget }}</span>
             </p>
             <div class="practice-bar" :class="{ 'is-full': practice?.reached }">
               <span :style="{ width: practiceWidth }" />

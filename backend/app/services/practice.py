@@ -1,9 +1,10 @@
 """题库与刷题的服务层。
 
 三条产品规则落在这里，而不是留给前端：
-1. 列表只返回题目本身，**不带要点**——「先答后看」是服务端保证。
-2. 要点是清单，不是范文：校验每条都短，避免变成一段可背诵的标准答案。
-3. 今日进度按应用时区切天，不按 UTC。
+1. 列表只返回题目本身、**不带要点**；要点必须单独请求。这防的是「顺手把答案带出去」，
+   不是访问控制——用户为自己取答案本来就没有权限问题，真正的「先答后看」由界面保证。
+2. 要点是清单，不是范文：一题 3–5 条，每条一句话，长到写不下的就不算要点。
+3. 今日进度按应用时区的自然日算，且数的是**完成了多少道题**，不是标记了几次。
 """
 
 from __future__ import annotations
@@ -11,34 +12,26 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime
 from importlib import resources
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..clock import local_day_bounds, local_today, utcnow
 from ..config import settings
 from ..errors import AppError
 from ..models import PracticeRecord, Question
 
 DIRECTIONS: tuple[str, ...] = ("backend", "frontend", "fullstack", "general")
-DIRECTION_LABELS = {
-    "backend": "后端",
-    "frontend": "前端",
-    "fullstack": "全栈",
-    "general": "通用",
-}
 KINDS: tuple[str, ...] = ("bagu", "scenario")
-KIND_LABELS = {"bagu": "八股", "scenario": "场景"}
 RESULTS: tuple[str, ...] = ("known", "unknown")
-RESULT_LABELS = {"known": "会", "unknown": "不会"}
 DIFFICULTIES: tuple[int, ...] = (1, 2, 3)
-DIFFICULTY_LABELS = {1: "基础", 2: "进阶", 3: "深入"}
 
 POINT_MIN_CHARS = 4
 POINT_MAX_CHARS = 60
 POINTS_MIN = 3
+POINTS_MAX = 5
 CONTENT_PACKAGE = "app.content"
 CONTENT_FILE = "questions-v1.json"
 
@@ -57,7 +50,7 @@ class QuestionNotFound(PracticeError):
 
 
 class InvalidQuestionContent(PracticeError):
-    """内置题库内容不合规：方向/题型越界、要点太少或太长。"""
+    """内置题库内容不合规：方向/题型越界、要点条数或长度不合规。"""
 
 
 @dataclass(frozen=True)
@@ -170,7 +163,7 @@ def record_result(
         user_id=user_id,
         question_id=question_id,
         result=result,
-        created_at=now or _utcnow(),
+        created_at=now or utcnow(),
     )
     db.add(record)
     db.commit()
@@ -189,13 +182,14 @@ def recent_records(db: Session, user_id: str, *, limit: int = 20) -> list[Record
 
 
 def progress_today(db: Session, user_id: str, *, now: datetime | None = None) -> Progress:
-    """今天做了几题。跨天自然归零，因为只数落在这个本地日区间里的记录。"""
-    moment = now or _utcnow()
+    """今天完成了几道题。同一道题今天标记两次仍算一道——进度数的是题，不是点击。
+
+    跨天自然归零，因为只数落在本地日区间里的记录。
+    """
+    moment = now or utcnow()
     start, end = local_day_bounds(moment)
     done = db.execute(
-        select(func.count())
-        .select_from(PracticeRecord)
-        .where(
+        select(func.count(func.distinct(PracticeRecord.question_id))).where(
             PracticeRecord.user_id == user_id,
             PracticeRecord.created_at >= start,
             PracticeRecord.created_at < end,
@@ -206,32 +200,6 @@ def progress_today(db: Session, user_id: str, *, now: datetime | None = None) ->
         done=done,
         target=settings.practice_daily_target,
     )
-
-
-def local_today(now: datetime | None = None) -> date:
-    """应用时区下的今天。库里的时间是朴素 UTC，这里换算成用户看到的日期。"""
-    moment = (now or _utcnow()).replace(tzinfo=UTC)
-    return moment.astimezone(_zone()).date()
-
-
-def local_day_bounds(now: datetime) -> tuple[datetime, datetime]:
-    """某个朴素 UTC 时刻所属本地日的 [起, 止)，仍以朴素 UTC 返回，便于直接比库。"""
-    zone = _zone()
-    local = now.replace(tzinfo=UTC).astimezone(zone)
-    start_local = local.replace(hour=0, minute=0, second=0, microsecond=0)
-    end_local = start_local + timedelta(days=1)
-    return (
-        start_local.astimezone(UTC).replace(tzinfo=None),
-        end_local.astimezone(UTC).replace(tzinfo=None),
-    )
-
-
-def _zone() -> ZoneInfo:
-    return ZoneInfo(settings.app_timezone)
-
-
-def _utcnow() -> datetime:
-    return datetime.now(UTC).replace(tzinfo=None)
 
 
 def _load_content() -> list[dict]:
@@ -249,15 +217,19 @@ def _validate_item(item: dict) -> None:
         raise InvalidQuestionContent(f"{question_id} 的方向 {item.get('direction')} 不认识")
     if item.get("kind") not in KINDS:
         raise InvalidQuestionContent(f"{question_id} 的题型 {item.get('kind')} 不认识")
+
     difficulty = item.get("difficulty")
-    if difficulty not in DIFFICULTIES:
+    # bool 是 int 的子类：`True in (1, 2, 3)` 为真，必须单独挡掉
+    if isinstance(difficulty, bool) or difficulty not in DIFFICULTIES:
         raise InvalidQuestionContent(f"{question_id} 的难度 {difficulty} 越界")
     if not str(item.get("stem", "")).strip():
         raise InvalidQuestionContent(f"{question_id} 没有题面")
 
     points = item.get("reference_points") or []
-    if len(points) < POINTS_MIN:
-        raise InvalidQuestionContent(f"{question_id} 只有 {len(points)} 条要点，至少要 3 条")
+    if not POINTS_MIN <= len(points) <= POINTS_MAX:
+        raise InvalidQuestionContent(
+            f"{question_id} 有 {len(points)} 条要点，只允许 {POINTS_MIN}–{POINTS_MAX} 条"
+        )
     for point in points:
         if not POINT_MIN_CHARS <= len(str(point)) <= POINT_MAX_CHARS:
             raise InvalidQuestionContent(
