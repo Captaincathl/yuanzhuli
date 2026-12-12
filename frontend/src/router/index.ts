@@ -30,6 +30,11 @@ const routes = [
     component: () => import('@/views/PracticeView.vue'),
   },
   {
+    path: '/plan',
+    name: 'plan',
+    component: () => import('@/views/PlanView.vue'),
+  },
+  {
     path: '/settings',
     name: 'settings',
     component: () => import('@/views/SettingsView.vue'),

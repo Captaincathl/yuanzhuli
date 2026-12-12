@@ -96,6 +96,8 @@ stateDiagram-v2
 | **I19** | 回答少于 10 字不计轮、不记「信息不足」，直接换下一个考核点；收尾轮不评维度分但评表达结构 | `app/services/interview_engine.py` |
 | **I20** | 删号是硬删除：业务数据逐表清空、上传件删除；唯一留下的痕迹是不可逆的邮箱指纹（HMAC），用于拒绝同一邮箱再次登录 | `app/services/settings.py` + `deleted_accounts` |
 | **I21** | 公司名脱敏是用户级偏好（默认开）；关闭后出站请求（解析、出题、评分、复盘叙述、预览）同时改为发送原文，姓名/手机/邮箱不受开关影响 | `users.mask_company_names` + `app/services/llm.py` |
+| **I22** | 一个用户同时只有一份 `active` 学习计划；窗口过去后旧计划转 `done`，新计划从第二天起重排 7 天 | `app/services/study_plan.py` |
+| **I23** | 计划里同一天只有一行；8:00 的定时任务重跑不会多出一行、也不会换掉已经出过的题 | `UNIQUE(plan_id, day_date)` + `app/scheduler.py` |
 
 ## 5. 枚举
 
@@ -319,6 +321,8 @@ CREATE TABLE study_plans (
   status     TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','done')),
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- 每次打开工作台都要查「这个人当前的那份计划」
+CREATE INDEX ix_study_plan_user_status ON study_plans(user_id, status);
 
 CREATE TABLE study_plan_days (
   id          TEXT PRIMARY KEY,

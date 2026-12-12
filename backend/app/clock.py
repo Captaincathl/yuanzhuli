@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from .config import settings
@@ -33,8 +33,16 @@ def local_today(now: datetime | None = None) -> date:
 
 def local_day_bounds(now: datetime) -> tuple[datetime, datetime]:
     """某个朴素 UTC 时刻所属本地日的 [起, 止)，仍以朴素 UTC 返回，便于直接和库里的值比。"""
-    local = now.replace(tzinfo=UTC).astimezone(zone())
-    start_local = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    return local_day_bounds_of(local_today(now))
+
+
+def local_day_bounds_of(day: date) -> tuple[datetime, datetime]:
+    """已知本地日期时取那一天的 [起, 止)。
+
+    「今天的计划」「明天的题单」都是先有日期再有区间；让它们也走这里，切天规则就只
+    有 `zone()` 一处。
+    """
+    start_local = datetime.combine(day, time.min, tzinfo=zone())
     end_local = start_local + timedelta(days=1)
     return (
         start_local.astimezone(UTC).replace(tzinfo=None),

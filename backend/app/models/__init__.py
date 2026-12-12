@@ -7,6 +7,7 @@ from .job import JobProfile
 from .question import PracticeRecord, Question
 from .resume import ResumeProfile
 from .rubric import RubricAnchor, RubricVersion
+from .study_plan import StudyPlan, StudyPlanDay
 
 __all__ = [
     "AssessmentPoint",
@@ -23,6 +24,8 @@ __all__ = [
     "ResumeProfile",
     "RubricAnchor",
     "RubricVersion",
+    "StudyPlan",
+    "StudyPlanDay",
     "Turn",
     "User",
     "new_id",

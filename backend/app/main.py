@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -18,17 +19,33 @@ from .config import settings
 from .db import SessionLocal
 from .errors import AppError
 from .migrations import upgrade_head
+from .scheduler import build_scheduler
 from .services import practice, rubric
+
+logger = logging.getLogger("app.main")
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
+async def lifespan(app: FastAPI):
     # 建表只走 Alembic：开发库和生产库是同一套迁移，升级路径从第一天就被走过。
     upgrade_head()
     with SessionLocal() as db:
         rubric.ensure_bundled(db)  # 内置评分口径就位；幂等，已有的版本不重写
         practice.ensure_bundled(db)  # 内置题库就位；同样幂等，只补缺的、改文案
+
+    # 每日 8:00 出题。调度器起不来也不挡服务：页面会显示「今日暂无任务」。
+    app.state.study_scheduler = None
+    if settings.scheduler_enabled:
+        try:
+            scheduler = build_scheduler()
+            scheduler.start()
+            app.state.study_scheduler = scheduler
+        except Exception:
+            logger.exception("定时任务启动失败，今日任务将保持为空")
     yield
+    scheduler = getattr(app.state, "study_scheduler", None)
+    if scheduler is not None:
+        scheduler.shutdown(wait=False)
 
 
 app = FastAPI(

@@ -17,16 +17,19 @@ from app.models import (
     DeletedAccount,
     InterviewSession,
     JobProfile,
+    PracticeRecord,
     QuotaDay,
     RefreshToken,
     ResumeProfile,
+    StudyPlan,
+    StudyPlanDay,
     Turn,
     User,
     new_id,
     utcnow,
 )
 from app.security import crypto
-from app.services import auth, export, llm, rubric
+from app.services import auth, export, llm, practice, rubric
 from app.services import sessions as session_service
 from app.services import settings as settings_service
 from app.services.interview_llm import InterviewLLMPort
@@ -236,9 +239,51 @@ def test_export_bundle_carries_every_archive_and_session_in_one_document(db) -> 
     assert bundle["sessions"][0]["points"][0]["label"] == "订单系统的取舍"
     assert bundle["sessions"][0]["turns"][0]["answer"] == "我们改成事件驱动。"
     assert bundle["quota"][0]["interviews_used"] == 1
-    # 08 / 10 还没上线：字段先占位，形状不再变。
+    # 这个人还没有报告、练习记录与计划：字段先占位，形状不再变。
     assert bundle["reports"] == []
     assert bundle["practice_records"] == []
+    assert bundle["study_plans"] == []
+
+
+def test_export_bundle_carries_practice_records_and_the_study_plan(db) -> None:
+    user, *_ = _seed_account(db)
+    practice.ensure_bundled(db)
+    question = practice.list_questions(db)[0]
+    db.add(
+        PracticeRecord(
+            id=new_id(),
+            user_id=user.id,
+            question_id=question.id,
+            result="unknown",
+            created_at=utcnow(),
+        )
+    )
+    plan = StudyPlan(id=new_id(), user_id=user.id, status="active")
+    db.add(plan)
+    db.flush()
+    db.add(
+        StudyPlanDay(
+            id=new_id(),
+            plan_id=plan.id,
+            day_date="2026-12-13",
+            question_ids=[question.id],
+            done=0,
+        )
+    )
+    db.commit()
+
+    bundle = export.build_export(db, user.id)
+
+    assert len(bundle["practice_records"]) == 1
+    assert bundle["practice_records"][0]["question_id"] == question.id
+    assert bundle["practice_records"][0]["stem"] == question.stem
+    assert bundle["practice_records"][0]["result"] == "unknown"
+    assert len(bundle["study_plans"]) == 1
+    exported_plan = bundle["study_plans"][0]
+    assert exported_plan["status"] == "active"
+    assert exported_plan["days"][0]["date"] == "2026-12-13"
+    assert exported_plan["days"][0]["questions"][0]["id"] == question.id
+    assert exported_plan["days"][0]["questions"][0]["stem"] == question.stem
 
 
 def test_export_never_leaks_another_users_archives(db) -> None:
@@ -300,6 +345,29 @@ def test_delete_account_hard_deletes_every_row_and_keeps_only_a_fingerprint(
         )
     )
     db.add(QuotaDay(user_id=user.id, day_date="2026-12-12", interviews_used=1))
+    practice.ensure_bundled(db)
+    question = practice.list_questions(db)[0]
+    db.add(
+        PracticeRecord(
+            id=new_id(),
+            user_id=user.id,
+            question_id=question.id,
+            result="known",
+            created_at=utcnow(),
+        )
+    )
+    plan = StudyPlan(id=new_id(), user_id=user.id, status="active")
+    db.add(plan)
+    db.flush()
+    db.add(
+        StudyPlanDay(
+            id=new_id(),
+            plan_id=plan.id,
+            day_date="2026-12-13",
+            question_ids=[question.id],
+            done=0,
+        )
+    )
     db.commit()
 
     # 上传目录指到测试临时区，不碰仓库里的 data/uploads（conftest 的约定）。
@@ -331,6 +399,9 @@ def test_delete_account_hard_deletes_every_row_and_keeps_only_a_fingerprint(
         AssessmentPoint,
         Turn,
         DebriefReport,
+        PracticeRecord,
+        StudyPlan,
+        StudyPlanDay,
         QuotaDay,
         RefreshToken,
     ):

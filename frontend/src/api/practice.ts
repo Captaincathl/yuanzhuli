@@ -1,5 +1,7 @@
 import { api } from './client'
 import type {
+  PlanDay,
+  PlanSnapshot,
   PracticeProgress,
   PracticeResult,
   Question,
@@ -71,6 +73,23 @@ export async function fetchRecords(limit = 20): Promise<RecordedItem[]> {
 
 export async function fetchProgress(): Promise<PracticeProgress> {
   const { data } = await api.get<PracticeProgress>('/practice/progress')
+  return data
+}
+
+/** 计划与今天的任务。没计划、没今日任务都是正常空状态，不抛错。 */
+export async function fetchPlan(): Promise<PlanSnapshot> {
+  const { data } = await api.get<PlanSnapshot>('/practice/plan')
+  return data
+}
+
+/** 生成（或复用）7 天计划，并把今天的三个题一并写出来。幂等，重复点不会换题。 */
+export async function createPlan(): Promise<PlanSnapshot> {
+  const { data } = await api.post<PlanSnapshot>('/practice/plan')
+  return data
+}
+
+export async function setDayDone(date: string, done: boolean): Promise<PlanDay> {
+  const { data } = await api.patch<PlanDay>(`/practice/plan/days/${date}`, { done })
   return data
 }
 
