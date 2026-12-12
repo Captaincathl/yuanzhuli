@@ -240,3 +240,33 @@ export interface PracticeProgress {
   remaining: number
   reached: boolean
 }
+
+/** 计划里的题：只有题面。要点仍然要单独去刷题页取。 */
+export interface PlanQuestion {
+  id: string
+  direction: QuestionDirection
+  kind: QuestionKind
+  difficulty: number
+  stem: string
+}
+
+/** 计划里的一天；今天的任务也是这样一行，只是它不在 7 天窗口里。 */
+export interface PlanDay {
+  date: string
+  done: boolean
+  answered: number
+  questions: PlanQuestion[]
+}
+
+export interface StudyPlan {
+  id: string
+  status: 'active' | 'done'
+  days: PlanDay[]
+}
+
+/** 计划页与工作台都只读这一份快照：没计划、没今日任务都是正常状态，不是错误。 */
+export interface PlanSnapshot {
+  plan: StudyPlan | null
+  today: PlanDay | null
+  progress: PracticeProgress
+}

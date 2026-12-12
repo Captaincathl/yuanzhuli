@@ -30,9 +30,12 @@ from ..models import (
     InterviewSession,
     JobProfile,
     LoginCode,
+    PracticeRecord,
     QuotaDay,
     RefreshToken,
     ResumeProfile,
+    StudyPlan,
+    StudyPlanDay,
     Turn,
     User,
     utcnow,
@@ -197,6 +200,10 @@ def delete_account(db: Session, user_id: str, *, now: datetime | None = None) ->
     db.execute(delete(Turn).where(Turn.session_id.in_(session_ids)))
     db.execute(delete(AssessmentPoint).where(AssessmentPoint.session_id.in_(session_ids)))
     db.execute(delete(InterviewSession).where(InterviewSession.user_id == user_id))
+    plan_ids = select(StudyPlan.id).where(StudyPlan.user_id == user_id)
+    db.execute(delete(StudyPlanDay).where(StudyPlanDay.plan_id.in_(plan_ids)))
+    db.execute(delete(StudyPlan).where(StudyPlan.user_id == user_id))
+    db.execute(delete(PracticeRecord).where(PracticeRecord.user_id == user_id))
     db.execute(delete(QuotaDay).where(QuotaDay.user_id == user_id))
     db.execute(delete(JobProfile).where(JobProfile.user_id == user_id))
     db.execute(delete(ResumeProfile).where(ResumeProfile.user_id == user_id))

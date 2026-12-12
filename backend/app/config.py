@@ -49,6 +49,10 @@ class Settings(BaseSettings):
     # --- 时区 --- 今日进度、每日出题都按这个时区切天（库里的时间一律是朴素 UTC）
     app_timezone: str = "Asia/Shanghai"
 
+    # --- 每日任务 --- 进程内 APScheduler；只有单 worker 部署才成立（AGENTS 铁律 1）
+    scheduler_enabled: bool = True
+    daily_task_hour: int = 8
+
     # --- 大模型：OpenAI 兼容协议 ---
     llm_provider: str = "deepseek"
     llm_base_url: str = "https://api.deepseek.com/v1"

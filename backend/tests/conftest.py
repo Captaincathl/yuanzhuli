@@ -28,6 +28,8 @@ TEST_TMP_DIR.mkdir(parents=True, exist_ok=True)
 _RUN_DIR = TEST_TMP_DIR / f"run-{os.getpid()}-{uuid4().hex[:8]}"
 _RUN_DIR.mkdir()
 os.environ["DATABASE_URL"] = f"sqlite:///{(_RUN_DIR / 'test.db').as_posix()}"
+# 定时任务默认不在测试里启动：否则每条用例都会多一个后台线程，还可能真去写库
+os.environ["SCHEDULER_ENABLED"] = "false"
 # 落库加密在导入期不读密钥，但任何用例都可能触发；给测试一把固定的 32 字节钥匙。
 os.environ["MASTER_KEY"] = base64.b64encode(b"test-key-test-key-test-key-12345").decode()
 
@@ -38,6 +40,8 @@ _CLEANED_TABLES = (
     "debrief_reports",
     "practice_records",
     "questions",
+    "study_plan_days",
+    "study_plans",
     "turns",
     "assessment_points",
     "interview_sessions",

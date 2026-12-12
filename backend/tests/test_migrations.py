@@ -21,6 +21,10 @@ AUTH_TABLES = {
     "assessment_points",
     "turns",
     "quota_days",
+    "questions",
+    "practice_records",
+    "study_plans",
+    "study_plan_days",
 }
 
 
@@ -101,6 +105,19 @@ def test_users_carry_the_company_masking_switch() -> None:
         for column in inspect(create_engine(database_url)).get_columns("users")
     }
     assert "mask_company_names" in columns
+
+
+def test_study_plan_tables_carry_the_schedule_columns() -> None:
+    database_url = temp_database_url("study-plan-columns")
+
+    command.upgrade(alembic_config(database_url), "head")
+
+    inspector = inspect(create_engine(database_url))
+    day_columns = {column["name"] for column in inspector.get_columns("study_plan_days")}
+    assert {"plan_id", "day_date", "question_ids", "done"} <= day_columns
+    # I22：同一个人同时只能有一份 active 计划，靠部分唯一索引在库里兜住
+    indexes = {index["name"]: index for index in inspector.get_indexes("study_plans")}
+    assert indexes["ux_study_plan_active"]["unique"]
 
 
 def test_upgrade_head_is_repeatable() -> None:

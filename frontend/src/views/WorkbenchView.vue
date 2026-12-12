@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 
 import { messageOf } from '@/api/errors'
 import { fetchJobs } from '@/api/jobs'
-import { fetchProgress } from '@/api/practice'
+import { fetchPlan } from '@/api/practice'
 import { fetchResumes } from '@/api/resumes'
 import {
   fetchOverview,
@@ -13,8 +13,9 @@ import {
   type InterviewSession,
   type QuotaSnapshot,
 } from '@/api/sessions'
-import type { Job, PracticeProgress, Resume } from '@/api/types'
+import type { Job, PlanSnapshot, Resume } from '@/api/types'
 import SiteNav from '@/components/SiteNav.vue'
+import { browserDateLabel, labelOfDate, percentOf } from '@/lib/display'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
@@ -34,25 +35,17 @@ const ongoing = ref<InterviewSession[]>([])
 const recent = ref<InterviewSession[]>([])
 const quota = ref<QuotaSnapshot | null>(null)
 
-const practice = ref<PracticeProgress | null>(null)
+const practice = ref<PlanSnapshot | null>(null)
 const practiceFailed = ref(false)
-const practiceTarget = computed(() => practice.value?.target ?? 3)
-
-const now = new Date()
-const browserWeekday = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
-const browserDateLabel = `${now.getFullYear()} 年 ${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${browserWeekday[now.getDay()]}`
+const practiceTarget = computed(() => practice.value?.progress.target ?? 3)
+const todayTask = computed(() => practice.value?.today ?? null)
+const todayDone = computed(() => practice.value?.progress.done ?? 0)
 
 /** 服务端按应用时区算出的日期优先：否则浏览器时区与后端不同时，页面会差一天。 */
-function labelOfDate(iso: string): string | null {
-  const parts = iso.split('-').map(Number)
-  if (parts.length !== 3 || parts.some((part) => !Number.isInteger(part))) return null
-  const [year, month, day] = parts
-  const weekday = browserWeekday[new Date(Date.UTC(year, month - 1, day)).getUTCDay()]
-  return `${year} 年 ${month} 月 ${day} 日 · ${weekday}`
-}
-
-const dateLabel = computed(
-  () => (practice.value ? labelOfDate(practice.value.date) : null) ?? browserDateLabel,
+const dateLabel = computed(() =>
+  practice.value
+    ? labelOfDate(practice.value.progress.date, { withYear: true })
+    : browserDateLabel(),
 )
 
 const selectedResume = computed(
@@ -79,9 +72,8 @@ const quotaText = computed(() => {
 })
 
 const practiceWidth = computed(() => {
-  if (!practice.value || practice.value.target <= 0) return '0%'
-  const percent = Math.min(100, Math.round((practice.value.done / practice.value.target) * 100))
-  return `${percent}%`
+  const progress = practice.value?.progress
+  return `${progress ? percentOf(progress.done, progress.target) : 0}%`
 })
 
 function remainingDays(expiresAt: string): number {
@@ -157,9 +149,9 @@ onMounted(async () => {
   }
 
   try {
-    practice.value = await fetchProgress()
+    practice.value = await fetchPlan()
   } catch {
-    // 刷题进度是辅助信息，读不到就不显示那一行，不要把整页变成错误态。
+    // 今日任务是辅助信息，读不到就不显示那一块，不要把整页变成错误态。
     practiceFailed.value = true
   }
 })
@@ -317,20 +309,28 @@ onMounted(async () => {
 
           <section v-if="!practiceFailed" class="note-card">
             <p class="note-head">
-              <span>今日刷题</span>
-              <span>{{ practice?.done ?? 0 }} / {{ practiceTarget }}</span>
+              <span>今日任务</span>
+              <span>{{ todayDone }} / {{ practiceTarget }}</span>
             </p>
-            <div class="practice-bar" :class="{ 'is-full': practice?.reached }">
+            <ol v-if="todayTask && todayTask.questions.length" class="task-list">
+              <li v-for="question in todayTask.questions" :key="question.id">
+                {{ question.stem }}
+              </li>
+            </ol>
+            <p v-else class="practice-copy">
+              今天还没有任务。每天 8:00 会自动出三道题；也可以现在去计划页生成。
+            </p>
+            <div class="practice-bar" :class="{ 'is-full': practice?.progress.reached }">
               <span :style="{ width: practiceWidth }" />
             </div>
             <p class="practice-copy">
-              <template v-if="practice && practice.remaining > 0">
-                还有 {{ practice.remaining }} 题就够今天的目标。
+              <template v-if="practice && practice.progress.remaining > 0">
+                还有 {{ practice.progress.remaining }} 题就够今天的目标。
               </template>
               <template v-else-if="practice">今天的目标已经够了，想多练也不拦着。</template>
               <template v-else>正在读取今天做了几题…</template>
             </p>
-            <RouterLink class="text-link" to="/practice">去刷题 →</RouterLink>
+            <RouterLink class="text-link" to="/plan">看学习计划 →</RouterLink>
           </section>
 
           <section class="note-card">
@@ -530,6 +530,18 @@ onMounted(async () => {
   height: 4px;
   margin: 14px 0 10px;
   background: var(--rule);
+}
+
+.task-list {
+  margin: 12px 0 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.task-list li {
+  margin-bottom: 4px;
 }
 
 .practice-bar span {

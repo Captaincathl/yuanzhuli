@@ -1,8 +1,8 @@
-"""全量数据导出：一个 JSON 装下账号、档案、会话、报告与练习记录。
+"""全量数据导出：一个 JSON 装下账号、档案、会话、报告、练习记录与学习计划。
 
 导出给的是**用户自己的明文**：`parsed` 里的占位符会回填、加密的公司名/原文会解密，
 否则「导出」只是一份占位符，没有带走数据的意义。会话里的档案是快照视图，与档案
-删除无关；`reports` / `practice_records` 等 08 / 10 建表后按同一形状填充。
+删除无关；`practice_records` / `study_plans` 由 10 / 11 建表后按同一形状填充。
 """
 
 from __future__ import annotations
@@ -18,8 +18,12 @@ from ..models import (
     DebriefReport,
     InterviewSession,
     JobProfile,
+    PracticeRecord,
+    Question,
     QuotaDay,
     ResumeProfile,
+    StudyPlan,
+    StudyPlanDay,
     Turn,
     User,
     utcnow,
@@ -32,7 +36,7 @@ from .settings import AccountNotFound, company_masking_enabled
 
 logger = logging.getLogger("app.export")
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2：加上 practice_records 与 study_plans（ADR-0009）
 
 
 def build_export(db: Session, user_id: str) -> dict[str, object]:
@@ -85,6 +89,36 @@ def build_export(db: Session, user_id: str) -> dict[str, object]:
             .order_by(DebriefReport.generated_at, DebriefReport.id)
         )
     )
+    practice_rows = db.execute(
+        select(PracticeRecord, Question)
+        .join(Question, Question.id == PracticeRecord.question_id)
+        .where(PracticeRecord.user_id == user_id)
+        .order_by(PracticeRecord.created_at, PracticeRecord.id)
+    ).all()
+    plans = db.scalars(
+        select(StudyPlan)
+        .where(StudyPlan.user_id == user_id)
+        .order_by(StudyPlan.created_at, StudyPlan.id)
+    ).all()
+    plan_days: dict[str, list[StudyPlanDay]] = {
+        plan.id: list(
+            db.scalars(
+                select(StudyPlanDay)
+                .where(StudyPlanDay.plan_id == plan.id)
+                .order_by(StudyPlanDay.day_date)
+            )
+        )
+        for plan in plans
+    }
+    stems = _question_stems(
+        db,
+        {
+            question_id
+            for day_rows in plan_days.values()
+            for row in day_rows
+            for question_id in row.question_ids or ()
+        },
+    )
 
     return {
         "schema_version": SCHEMA_VERSION,
@@ -111,9 +145,37 @@ def build_export(db: Session, user_id: str) -> dict[str, object]:
             )
             for row in sessions
         ],
-        # 08 的报告表已落地：导出报告正文与生成状态；10 的练习记录还未建表，先留空。
+        # 08 的报告表、10 的练习记录、11 的计划表都按同一形状导出
         "reports": [_report_out(row) for row in reports],
-        "practice_records": [],
+        "practice_records": [
+            {
+                "id": record.id,
+                "question_id": record.question_id,
+                "stem": question.stem,
+                "result": record.result,
+                "created_at": _iso(record.created_at),
+            }
+            for record, question in practice_rows
+        ],
+        "study_plans": [
+            {
+                "id": plan.id,
+                "status": plan.status,
+                "created_at": _iso(plan.created_at),
+                "days": [
+                    {
+                        "date": day.day_date,
+                        "done": bool(day.done),
+                        "questions": [
+                            {"id": question_id, "stem": stems.get(question_id)}
+                            for question_id in day.question_ids or ()
+                        ],
+                    }
+                    for day in plan_days.get(plan.id, [])
+                ],
+            }
+            for plan in plans
+        ],
         "quota": [
             {
                 "day_date": row.day_date,
@@ -214,6 +276,14 @@ def _report_out(row: DebriefReport) -> dict[str, object]:
         "generated_at": _iso(row.generated_at),
         "payload": row.payload,
     }
+
+
+def _question_stems(db: Session, question_ids: set[str]) -> dict[str, str]:
+    if not question_ids:
+        return {}
+    return dict(
+        db.execute(select(Question.id, Question.stem).where(Question.id.in_(question_ids))).all()
+    )
 
 
 def _iso(moment: datetime | None) -> str | None:
