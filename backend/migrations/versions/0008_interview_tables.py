@@ -87,7 +87,9 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["session_id"], ["interview_sessions.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index("ux_points_session_idx", "assessment_points", ["session_id", "idx"], unique=True)
+    op.create_index(
+        "ux_points_session_idx", "assessment_points", ["session_id", "idx"], unique=True
+    )
 
     op.create_table(
         "turns",
