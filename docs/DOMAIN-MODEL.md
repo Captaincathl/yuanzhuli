@@ -92,6 +92,7 @@ stateDiagram-v2
 | **I15** | `rubric_anchors` 不可改、不可删（版本发布后），要改口径就新增版本 | 应用层只允许 INSERT |
 | **I16** | `resume_profiles.parsed` 只存占位符，姓名/手机/邮箱/公司名/学校等真实值只能出现在 `secrets_enc` 的 AES-256-GCM 密文里；主密钥缺失时拒绝写入，不降级为明文 | `app/services/resume_content.py` + `app/security/crypto.py` |
 | **I17** | 岗位档案的公司名与 JD 原文落库前必须加密；`jd_parsed` 里不得出现公司名明文（正文提到公司名时替换为 `[公司]`） | `app/services/jobs.py` + `app/security/crypto.py` |
+| **I18** | 回答少于 10 字不计轮、不记「信息不足」，直接换下一个考核点；收尾轮不评维度分 | `app/services/interview_engine.py` |
 | **I18** | 同一时刻只有一个 `active` 评分版本；老版本转 `retired`，锚点不动 | 部分唯一索引 `WHERE status = 'active'` |
 
 ## 5. 枚举
@@ -223,11 +224,17 @@ CREATE TABLE interview_sessions (
   rounds_used     INTEGER NOT NULL DEFAULT 0,
   scoring_version TEXT NOT NULL DEFAULT 'v1' REFERENCES rubric_versions(version),
   quota_charged   INTEGER NOT NULL DEFAULT 1 CHECK (quota_charged IN (0,1)),
+  current_question TEXT,                                   -- 下一题；与 current_point_idx 一起构成唯一真相源
+  current_point_idx INTEGER,
+  incomplete      INTEGER NOT NULL DEFAULT 0 CHECK (incomplete IN (0,1)),
   started_at      TEXT NOT NULL DEFAULT (datetime('now')),
+  last_activity_at TEXT NOT NULL DEFAULT (datetime('now')), -- 静默 10 分钟从最后一次活动算
   ended_at        TEXT,
   expires_at      TEXT NOT NULL,                            -- started_at + 7 天
   CHECK (min_rounds <= round_budget)
 );
+CREATE INDEX ix_sessions_user_started ON interview_sessions(user_id, started_at);
+CREATE INDEX ix_sessions_status_expires ON interview_sessions(status, expires_at);
 
 CREATE TABLE assessment_points (
   id            TEXT PRIMARY KEY,

@@ -11,6 +11,7 @@ from .api.auth import router as auth_router
 from .api.errors import app_error_handler, validation_error_handler
 from .api.jobs import router as jobs_router
 from .api.resumes import router as resumes_router
+from .api.sessions import router as sessions_router
 from .config import settings
 from .db import SessionLocal
 from .errors import AppError
@@ -49,6 +50,7 @@ app.add_exception_handler(RequestValidationError, validation_error_handler)
 app.include_router(auth_router, prefix=settings.api_prefix)
 app.include_router(resumes_router, prefix=settings.api_prefix)
 app.include_router(jobs_router, prefix=settings.api_prefix)
+app.include_router(sessions_router, prefix=settings.api_prefix)
 
 
 @app.get(f"{settings.api_prefix}/health")

@@ -2,18 +2,23 @@
 
 from .auth import Identity, LoginCode, RefreshToken, User
 from .base import new_id, utcnow
+from .interview import AssessmentPoint, InterviewSession, QuotaDay, Turn
 from .job import JobProfile
 from .resume import ResumeProfile
 from .rubric import RubricAnchor, RubricVersion
 
 __all__ = [
+    "AssessmentPoint",
     "Identity",
+    "InterviewSession",
     "JobProfile",
     "LoginCode",
+    "QuotaDay",
     "RefreshToken",
     "ResumeProfile",
     "RubricAnchor",
     "RubricVersion",
+    "Turn",
     "User",
     "new_id",
     "utcnow",

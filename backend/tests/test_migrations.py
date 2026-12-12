@@ -14,6 +14,12 @@ AUTH_TABLES = {
     "identities",
     "resume_profiles",
     "job_profiles",
+    "rubric_versions",
+    "rubric_anchors",
+    "interview_sessions",
+    "assessment_points",
+    "turns",
+    "quota_days",
 }
 
 
@@ -51,6 +57,25 @@ def test_job_profiles_has_the_edit_and_encrypted_columns() -> None:
         for column in inspect(create_engine(database_url)).get_columns("job_profiles")
     }
     assert {"company_enc", "jd_text_enc", "jd_parsed", "status", "updated_at"} <= columns
+
+
+def test_interview_tables_have_the_engine_columns() -> None:
+    database_url = temp_database_url("interview-columns")
+
+    command.upgrade(alembic_config(database_url), "head")
+
+    inspector = inspect(create_engine(database_url))
+    session_columns = {column["name"] for column in inspector.get_columns("interview_sessions")}
+    point_columns = {column["name"] for column in inspector.get_columns("assessment_points")}
+    turn_columns = {column["name"] for column in inspector.get_columns("turns")}
+    assert {
+        "current_question",
+        "current_point_idx",
+        "last_activity_at",
+        "incomplete",
+    } <= session_columns
+    assert {"layers_used", "evidence_state", "target_layers"} <= point_columns
+    assert {"score", "structure_score", "evidence", "insufficient", "quality"} <= turn_columns
 
 
 def test_upgrade_head_is_repeatable() -> None:

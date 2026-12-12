@@ -1,0 +1,447 @@
+"""面试会话的持久化编排：快照、开场扣额度、逐轮落库、续答与收尾。
+
+状态机本身在 `interview_engine.py`，这里只做四件事：
+
+- 把档案转成**与档案脱钩的只读快照**（公司名/简历敏感值仍是密文）；
+- 开场时在同一事务里扣额度、建会话与 4 个考核点；
+- 每轮把引擎的判定、评分、证据、考核点进度写进 `turns` / `assessment_points`；
+- 处理 7 天过期与 10 分钟静默：到期转「已放弃」，静默按轮数分流。
+"""
+
+from __future__ import annotations
+
+import base64
+import logging
+from dataclasses import dataclass
+from datetime import datetime
+
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from ..errors import AppError
+from ..models import (
+    AssessmentPoint,
+    InterviewSession,
+    JobProfile,
+    ResumeProfile,
+    Turn,
+    new_id,
+    utcnow,
+)
+from ..security import crypto
+from . import interview_engine as engine
+from . import jobs as job_service
+from . import quota, resume_content
+from . import resumes as resume_service
+from . import rubric as rubric_service
+
+logger = logging.getLogger("app.sessions")
+
+SESSION_TTL = engine.SESSION_TTL
+
+
+class SessionNotFound(AppError):
+    status_code = 404
+    code = "session_not_found"
+
+    def __init__(self) -> None:
+        super().__init__("面试会话不存在")
+
+
+class SessionStartInvalid(AppError):
+    status_code = 422
+    code = "invalid_session_start"
+
+
+@dataclass(frozen=True)
+class SessionView:
+    session: InterviewSession
+    points: list[AssessmentPoint]
+    turns: list[Turn]
+
+
+@dataclass(frozen=True)
+class AnswerView:
+    session: InterviewSession
+    points: list[AssessmentPoint]
+    turns: list[Turn]
+    turn: Turn
+    next_question: str | None
+
+
+def default_port() -> engine.InterviewPort:
+    from .interview_llm import InterviewLLMPort
+
+    return InterviewLLMPort()
+
+
+def create_session(
+    db: Session,
+    user_id: str,
+    *,
+    job_id: str,
+    resume_id: str | None = None,
+    mode: str = "resume_job",
+    strength: str = "standard",
+    now: datetime | None = None,
+    port: engine.InterviewPort | None = None,
+) -> SessionView:
+    moment = now or utcnow()
+    if mode == "resume_job":
+        if not resume_id:
+            raise SessionStartInvalid("简历+岗位模式必须选一份简历")
+        resume_row = resume_service.get_resume(db, user_id, resume_id)
+        resume_snapshot = _resume_snapshot(resume_row)
+        resume_context = _resume_context(resume_snapshot)
+    elif mode == "job_only":
+        if resume_id:
+            raise SessionStartInvalid("仅岗位模式不需要简历")
+        resume_row = None
+        resume_snapshot = None
+        resume_context = None
+    else:
+        raise SessionStartInvalid("模式只能是 resume_job / job_only")
+
+    job_row = job_service.get_job(db, user_id, job_id)
+    job_snapshot = _job_snapshot(job_row)
+    job_context = _job_context(job_snapshot)
+
+    current_rubric = rubric_service.require_scorable(
+        db, rubric_service.current(db).version
+    )
+    selected_port = port or default_port()
+    started = engine.start(
+        mode=mode,
+        strength=strength,
+        port=selected_port,
+        resume=resume_context,
+        job=job_context,
+        rubric=current_rubric,
+    )
+
+    # 先扣额度、再写会话：两者在同一个事务里，任何一步失败都不会留下半场会话。
+    quota.charge_interview(db, user_id, now=moment)
+
+    session = InterviewSession(
+        id=new_id(),
+        user_id=user_id,
+        resume_snapshot=resume_snapshot,
+        job_snapshot=job_snapshot,
+        mode=mode,
+        status=started.state.status,
+        round_budget=started.state.round_budget,
+        min_rounds=started.state.min_rounds,
+        rounds_used=0,
+        scoring_version=started.state.scoring_version,
+        quota_charged=1,
+        current_question=started.state.current_question,
+        current_point_idx=started.state.current_point_idx,
+        incomplete=0,
+        started_at=moment,
+        last_activity_at=moment,
+        expires_at=moment + SESSION_TTL,
+    )
+    db.add(session)
+    db.flush()
+    points = [
+        AssessmentPoint(
+            id=new_id(),
+            session_id=session.id,
+            idx=point.idx,
+            label=point.label,
+            dimension=point.dimension,
+            target_layers=point.target_layers,
+            layers_used=point.layers_used,
+            evidence_state=point.evidence_state,
+        )
+        for point in started.state.points
+    ]
+    db.add_all(points)
+    db.commit()
+    return _view(db, session)
+
+
+def get_session(
+    db: Session,
+    user_id: str,
+    session_id: str,
+    *,
+    now: datetime | None = None,
+) -> SessionView:
+    row = db.scalar(
+        select(InterviewSession).where(
+            InterviewSession.id == session_id,
+            InterviewSession.user_id == user_id,
+        )
+    )
+    if row is None:
+        raise SessionNotFound()
+    _settle_time(db, row, now or utcnow())
+    return _view(db, row)
+
+
+def answer_session(
+    db: Session,
+    user_id: str,
+    session_id: str,
+    answer: str,
+    *,
+    now: datetime | None = None,
+    port: engine.InterviewPort | None = None,
+) -> AnswerView:
+    moment = now or utcnow()
+    view = get_session(db, user_id, session_id, now=moment)
+    session = view.session
+    if session.status != "ongoing":
+        raise engine.SessionNotOngoing()
+
+    current_rubric = rubric_service.require_scorable(db, session.scoring_version)
+    state = _state(view)
+    selected_port = port or default_port()
+    result = engine.respond(state, answer, port=selected_port, rubric=current_rubric)
+
+    point_by_idx = {point.idx: point for point in view.points}
+    point_id = (
+        point_by_idx[result.turn.point_idx].id
+        if result.turn.point_idx is not None
+        else None
+    )
+    turn = Turn(
+        id=new_id(),
+        session_id=session.id,
+        point_id=point_id,
+        idx=result.turn.idx,
+        question=result.turn.question,
+        answer=result.turn.answer,
+        quality=result.turn.quality,
+        dimension=result.turn.dimension,
+        score=result.turn.score,
+        structure_score=result.turn.structure_score,
+        evidence=list(result.turn.evidence),
+        insufficient=int(result.turn.insufficient),
+        hint_used=int(result.turn.hint_used),
+        created_at=moment,
+    )
+    db.add(turn)
+
+    for updated in result.state.points:
+        row = point_by_idx[updated.idx]
+        row.layers_used = updated.layers_used
+        row.evidence_state = updated.evidence_state
+
+    session.rounds_used = result.state.rounds_used
+    session.status = result.state.status
+    session.incomplete = int(result.state.incomplete)
+    session.current_question = result.state.current_question
+    session.current_point_idx = result.state.current_point_idx
+    session.last_activity_at = moment
+    if result.state.status == "finished":
+        session.ended_at = moment
+    db.commit()
+    view = _view(db, session)
+    return AnswerView(
+        session=view.session,
+        points=view.points,
+        turns=view.turns,
+        turn=turn,
+        next_question=result.next_question,
+    )
+
+
+def end_session(
+    db: Session,
+    user_id: str,
+    session_id: str,
+    *,
+    now: datetime | None = None,
+) -> SessionView:
+    moment = now or utcnow()
+    view = get_session(db, user_id, session_id, now=moment)
+    if view.session.status != "ongoing":
+        raise engine.SessionNotOngoing()
+    state = engine.finish(_state(view))
+    view.session.status = state.status
+    view.session.incomplete = int(state.incomplete)
+    view.session.current_question = None
+    view.session.current_point_idx = None
+    view.session.ended_at = moment
+    view.session.last_activity_at = moment
+    db.commit()
+    return _view(db, view.session)
+
+
+def expire_stale_sessions(db: Session, *, now: datetime | None = None) -> int:
+    """后台任务入口：把超过 7 天的进行中会话转为已放弃，返回处理条数。"""
+    moment = now or utcnow()
+    result = db.execute(
+        update(InterviewSession)
+        .where(
+            InterviewSession.status == "ongoing",
+            InterviewSession.expires_at <= moment,
+        )
+        .values(status="abandoned", current_question=None, current_point_idx=None)
+    )
+    db.commit()
+    return int(result.rowcount or 0)
+
+
+def resume_snapshot_view(snapshot: dict[str, object] | None) -> dict[str, object] | None:
+    if not snapshot:
+        return None
+    return {
+        "id": snapshot.get("id"),
+        "name": snapshot.get("name"),
+        "direction": snapshot.get("direction"),
+    }
+
+
+def job_snapshot_view(snapshot: dict[str, object]) -> dict[str, object]:
+    return {
+        "id": snapshot.get("id"),
+        "company": _job_context(snapshot).get("company", ""),
+        "title": snapshot.get("title", ""),
+    }
+
+
+def _settle_time(db: Session, session: InterviewSession, moment: datetime) -> None:
+    if session.status != "ongoing":
+        return
+    if session.expires_at <= moment:
+        session.status = "abandoned"
+        session.current_question = None
+        session.current_point_idx = None
+        db.commit()
+        return
+    view = _view(db, session)
+    state = engine.apply_idle_timeout(_state(view), idle=moment - session.last_activity_at)
+    if state.status == "finished":
+        session.status = "finished"
+        session.incomplete = int(state.incomplete)
+        session.current_question = None
+        session.current_point_idx = None
+        session.ended_at = moment
+        db.commit()
+
+
+def _view(db: Session, session: InterviewSession) -> SessionView:
+    points = list(
+        db.scalars(
+            select(AssessmentPoint)
+            .where(AssessmentPoint.session_id == session.id)
+            .order_by(AssessmentPoint.idx)
+        )
+    )
+    turns = list(
+        db.scalars(
+            select(Turn)
+            .where(Turn.session_id == session.id)
+            .order_by(Turn.idx)
+        )
+    )
+    return SessionView(session=session, points=points, turns=turns)
+
+
+def _state(view: SessionView) -> engine.SessionState:
+    points = tuple(
+        engine.PointState(
+            idx=point.idx,
+            label=point.label,
+            dimension=point.dimension,
+            target_layers=point.target_layers,
+            layers_used=point.layers_used,
+            evidence_state=point.evidence_state,
+        )
+        for point in view.points
+    )
+    point_idx_by_id = {point.id: point.idx for point in view.points}
+    turns = tuple(
+        engine.TurnState(
+            idx=turn.idx,
+            point_idx=point_idx_by_id.get(turn.point_id) if turn.point_id else None,
+            question=turn.question,
+            answer=turn.answer or "",
+            quality=turn.quality or "unknown",
+            dimension=turn.dimension,
+            score=turn.score,
+            structure_score=turn.structure_score,
+            evidence=tuple(turn.evidence or ()),
+            insufficient=bool(turn.insufficient),
+            hint_used=bool(turn.hint_used),
+        )
+        for turn in view.turns
+    )
+    session = view.session
+    return engine.SessionState(
+        mode=session.mode,
+        strength="quick" if session.round_budget == engine.QUICK_BUDGET else "standard",
+        round_budget=session.round_budget,
+        min_rounds=session.min_rounds,
+        rounds_used=session.rounds_used,
+        status=session.status,
+        points=points,
+        turns=turns,
+        current_point_idx=session.current_point_idx,
+        current_question=session.current_question,
+        scoring_version=session.scoring_version,
+        incomplete=bool(session.incomplete),
+    )
+
+
+def _resume_snapshot(row: ResumeProfile) -> dict[str, object]:
+    return {
+        "id": row.id,
+        "name": row.name,
+        "direction": row.direction,
+        "parsed": row.parsed,
+        "secrets_enc": _b64(row.secrets_enc),
+    }
+
+
+def _job_snapshot(row: JobProfile) -> dict[str, object]:
+    return {
+        "id": row.id,
+        "company_enc": _b64(row.company_enc),
+        "title": row.title,
+        "jd_parsed": job_service.jd_parsed_of(row),
+    }
+
+
+def _resume_context(snapshot: dict[str, object]) -> dict[str, object]:
+    return {
+        "id": snapshot.get("id"),
+        "name": snapshot.get("name"),
+        "direction": snapshot.get("direction"),
+        "parsed": resume_content.open_parsed(
+            snapshot.get("parsed") if isinstance(snapshot.get("parsed"), dict) else {},
+            _unb64(snapshot.get("secrets_enc")),
+        ),
+    }
+
+
+def _job_context(snapshot: dict[str, object]) -> dict[str, object]:
+    blob = _unb64(snapshot.get("company_enc"))
+    company = ""
+    if blob:
+        try:
+            company = crypto.decrypt_text(blob)
+        except crypto.DecryptionError:
+            logger.warning("会话快照里的公司名无法解密")
+    return {
+        "id": snapshot.get("id"),
+        "company": company,
+        "title": snapshot.get("title", ""),
+        "jd_parsed": snapshot.get("jd_parsed", {}),
+    }
+
+
+def _b64(blob: bytes | None) -> str | None:
+    return base64.b64encode(blob).decode("ascii") if blob else None
+
+
+def _unb64(value: object) -> bytes | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return base64.b64decode(value.encode("ascii"))
+    except ValueError:
+        return None
