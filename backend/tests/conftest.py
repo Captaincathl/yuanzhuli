@@ -40,6 +40,7 @@ _CLEANED_TABLES = (
     "debrief_reports",
     "practice_records",
     "questions",
+    "study_plan_additions",
     "study_plan_days",
     "study_plans",
     "turns",

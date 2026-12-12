@@ -1,6 +1,6 @@
 """学习计划与每日三题。
 
-三条产品规则落在这一层：
+四条产品规则落在这一层：
 
 1. **一个人同时只有一份 active 计划。** 窗口过了就收成 `done`，下一次从头排 7 天；
    「今天该练什么」永远只有一个答案。
@@ -9,12 +9,15 @@
 3. **今天的任务是计划里的一行，不是现算的。** 8:00 的定时任务把它写进
    `study_plan_days`，写不进去（任务没跑成、题库空）时页面显示「今日暂无任务」，
    而不是每次请求都临时出题——那样「每日三题」就成了每次刷新三题。
+4. **一份复盘只加一次。** 「加入 7 天计划」把这场最弱的两个维度对应的题追加到今天这一
+   行：复盘刚结束，人就在当下，明天起的七天窗口不动。重复点击不再追加，凭据是
+   `study_plan_additions` 的唯一约束，不是比对题号。
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
@@ -32,11 +35,13 @@ from ..models import (
     PracticeRecord,
     Question,
     StudyPlan,
+    StudyPlanAddition,
     StudyPlanDay,
     User,
     new_id,
 )
 from . import practice
+from .sessions import SessionNotFound
 
 logger = logging.getLogger("app.study_plan")
 
@@ -66,6 +71,36 @@ class DayNotFound(StudyPlanError):
         super().__init__("计划里没有这一天")
 
 
+class PlanAdditionError(AppError):
+    """加入计划没做成，但页面该继续读的地方都还在：409 + 一句人话。"""
+
+    status_code = 409
+    code = "plan_addition_error"
+
+
+class ReportNotGenerated(PlanAdditionError):
+    code = "report_not_generated"
+
+    def __init__(self) -> None:
+        super().__init__("这场面试还没有复盘报告：先打开复盘页看完结论，再加入计划。")
+
+
+class NoWeakDimension(PlanAdditionError):
+    code = "no_weak_dimension"
+
+    def __init__(self) -> None:
+        super().__init__("这份复盘没有低于 4 分的维度：这一场没有需要补的薄弱题。")
+
+
+class NoQuestionsToAdd(PlanAdditionError):
+    code = "no_questions_to_add"
+
+    def __init__(
+        self, message: str = "题库里没有可加的题：先把题库铺起来，再加入计划。"
+    ) -> None:
+        super().__init__(message)
+
+
 @dataclass(frozen=True)
 class Day:
     date: date
@@ -79,6 +114,15 @@ class Plan:
     id: str
     status: str
     days: tuple[Day, ...]
+
+
+@dataclass(frozen=True)
+class Addition:
+    """一次「加入计划」的结果。`already` 为真时 `added` 是 0，页面只需换一句话。"""
+
+    day: Day | None
+    added: int
+    already: bool
 
 
 # --- 读 -------------------------------------------------------------------
@@ -213,6 +257,80 @@ def _write_day(
     )
 
 
+def add_from_report(
+    db: Session, user_id: str, session_id: str, *, now: datetime | None = None
+) -> Addition:
+    """把一场复盘的薄弱题加进**今天**这一行，同一份复盘只加一次。
+
+    写今天而不是明天：报告页的按钮点下去，人是要当场开练的；写进明天的话，工作台的
+    「今日任务」当天看不到任何变化。明天起的七天窗口不动——今天这三道是这场复盘多给的，
+    不影响每天三道的节奏。
+
+    幂等靠 `UNIQUE(user_id, session_id)`：查到凭据就直接说「加过了」，插入时被唯一约束
+    忽略（两个标签页同时点）也走同一条路。写接口不生成报告——生成报告要先花一次模型
+    调用，那是复盘页的事。
+    """
+    moment = now or utcnow()
+    today = local_today(moment)
+    session = _owned_session(db, user_id, session_id)
+
+    added_before = db.scalar(
+        select(StudyPlanAddition).where(
+            StudyPlanAddition.user_id == user_id,
+            StudyPlanAddition.session_id == session.id,
+        )
+    )
+    if added_before is not None:
+        return Addition(day=_day_of_addition(db, user_id, added_before), added=0, already=True)
+
+    payload = _report_payload(db, session.id)
+    if not payload:
+        raise ReportNotGenerated()
+    kinds = weak_kinds_of(payload)
+    if not kinds:
+        raise NoWeakDimension()
+
+    task = materialize_today(db, user_id, now=moment)
+    if task is None:
+        raise NoQuestionsToAdd()
+    found = _find_day(db, user_id, today)
+    if found is None:  # materialize_today 刚写过，读不到只可能是并发清理
+        raise NoQuestionsToAdd("今天的任务刚被清掉了：刷新页面再试一次。")
+    row, plan = found
+    existing = [str(question_id) for question_id in row.question_ids or ()]
+    # 今天这一行与这周的 21 道都不再重复：一次复盘补的题不该和计划里的撞车
+    used = set(existing) | {
+        str(question_id)
+        for day_row in _day_rows(db, plan)
+        for question_id in day_row.question_ids or ()
+    }
+    # 一次也是三道：和「每日三题」同一个名额，不因为一次复盘把今天堆成十道
+    picked = _pick(db, user_id, DAILY_QUESTIONS, exclude=used, kinds=kinds)
+    fresh = [question.id for question in picked if question.id not in existing]
+    if not fresh:
+        raise NoQuestionsToAdd("今天这一行里已经就是这几道题了，没有新的可加。")
+
+    inserted = db.execute(
+        sqlite_insert(StudyPlanAddition)
+        .values(
+            id=new_id(),
+            user_id=user_id,
+            session_id=session.id,
+            plan_day_id=row.id,
+            question_ids=fresh,
+        )
+        .on_conflict_do_nothing(index_elements=["user_id", "session_id"])
+    )
+    if inserted.rowcount == 0:
+        # 另一个请求刚好先加上了：它的题已经在库里，按「加过了」答复
+        db.rollback()
+        return Addition(day=today_task(db, user_id, now=moment), added=0, already=True)
+
+    row.question_ids = [*existing, *fresh]
+    db.commit()
+    return Addition(day=_day_views(db, user_id, [row])[0], added=len(fresh), already=False)
+
+
 def set_day_done(
     db: Session, user_id: str, day: date, done: bool, *, now: datetime | None = None
 ) -> Day:
@@ -262,9 +380,11 @@ def known_question_ids(db: Session, user_id: str) -> set[str]:
 
 def weak_kinds(db: Session, user_id: str) -> tuple[str, ...]:
     """最近一份复盘报告里最弱的两个维度，翻译成题库里的题型。没有报告就是空。"""
-    payload = _latest_report_payload(db, user_id)
-    if not payload:
-        return ()
+    return weak_kinds_of(_latest_report_payload(db, user_id))
+
+
+def weak_kinds_of(payload: Mapping[str, object]) -> tuple[str, ...]:
+    """一份复盘里最弱的两个维度 → 题型：技术弱补八股，项目与表达弱补场景。"""
     scored: list[tuple[str, float | None]] = []
     for item in payload.get("dimensions") or ():
         if not isinstance(item, dict):
@@ -366,6 +486,33 @@ def _find_day(
         if row is not None:
             return row, plan
     return None
+
+
+def _owned_session(db: Session, user_id: str, session_id: str) -> InterviewSession:
+    """这场的会话；不是自己的就等于不存在（不泄露「有没有这一场」）。"""
+    row = db.scalar(
+        select(InterviewSession).where(
+            InterviewSession.id == session_id,
+            InterviewSession.user_id == user_id,
+        )
+    )
+    if row is None:
+        raise SessionNotFound()
+    return row
+
+
+def _report_payload(db: Session, session_id: str) -> dict[str, object]:
+    payload = db.scalar(
+        select(DebriefReport.payload).where(DebriefReport.session_id == session_id)
+    )
+    return payload if isinstance(payload, dict) else {}
+
+
+def _day_of_addition(db: Session, user_id: str, marker: StudyPlanAddition) -> Day | None:
+    row = db.get(StudyPlanDay, marker.plan_day_id)
+    if row is None:
+        return None
+    return _day_views(db, user_id, [row])[0]
 
 
 def _expired(rows: Sequence[StudyPlanDay], today: date) -> bool:

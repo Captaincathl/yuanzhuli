@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, field_serializer
 from ..db import SessionLocal
 from ..errors import AppError
 from ..models import InterviewSession, Turn
-from ..services import interview_engine, quota
+from ..services import interview_engine, quota, study_plan
 from ..services import sessions as session_service
 from .deps import CurrentUser, DbSession
 
@@ -203,6 +203,13 @@ class ReportOut(BaseModel):
     actions: list[str]
 
 
+class PlanAdditionOut(BaseModel):
+    """一次「加入 7 天计划」：加了几道，以及是不是本来就加过了。"""
+
+    added: int
+    already: bool
+
+
 def _turn_out(turn: Turn) -> TurnOut:
     return TurnOut(
         idx=turn.idx,
@@ -391,6 +398,13 @@ def get_session(session_id: str, user: CurrentUser, db: DbSession) -> SessionOut
 def get_report(session_id: str, user: CurrentUser, db: DbSession) -> ReportOut:
     """复盘报告：第一次请求生成并落库，之后回看直接读缓存。"""
     return _report_out(session_service.report_session(db, user.id, session_id))
+
+
+@router.post("/{session_id}/report/plan", response_model=PlanAdditionOut)
+def add_report_to_plan(session_id: str, user: CurrentUser, db: DbSession) -> PlanAdditionOut:
+    """把这场复盘的薄弱题加进今天的任务：一份复盘只加一次，重复点击不会加第二批。"""
+    addition = study_plan.add_from_report(db, user.id, session_id)
+    return PlanAdditionOut(added=addition.added, already=addition.already)
 
 
 @router.post("/{session_id}/answer")

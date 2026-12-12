@@ -25,6 +25,7 @@ AUTH_TABLES = {
     "practice_records",
     "study_plans",
     "study_plan_days",
+    "study_plan_additions",
 }
 
 
@@ -118,6 +119,22 @@ def test_study_plan_tables_carry_the_schedule_columns() -> None:
     # I22：同一个人同时只能有一份 active 计划，靠部分唯一索引在库里兜住
     indexes = {index["name"]: index for index in inspector.get_indexes("study_plans")}
     assert indexes["ux_study_plan_active"]["unique"]
+
+
+def test_a_report_can_only_be_added_to_the_plan_once() -> None:
+    """I24：同一份复盘的加入凭据唯一，重复点击在库层就被挡住。"""
+    database_url = temp_database_url("plan-additions")
+
+    command.upgrade(alembic_config(database_url), "head")
+
+    inspector = inspect(create_engine(database_url))
+    columns = {column["name"] for column in inspector.get_columns("study_plan_additions")}
+    assert {"user_id", "session_id", "plan_day_id", "question_ids"} <= columns
+    constraints = {
+        constraint["name"]: constraint
+        for constraint in inspector.get_unique_constraints("study_plan_additions")
+    }
+    assert constraints["ux_plan_addition_report"]["column_names"] == ["user_id", "session_id"]
 
 
 def test_upgrade_head_is_repeatable() -> None:

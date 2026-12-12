@@ -92,3 +92,19 @@ export async function fetchReport(sessionId: string): Promise<DebriefReport> {
   })
   return data
 }
+
+export interface PlanAddition {
+  added: number
+  already: boolean
+}
+
+/**
+ * 把这场复盘的薄弱题加进今天的任务。
+ *
+ * `already` 为真表示这份复盘已经加过（重复点击、双开标签页都是这条路），页面只换一句话，
+ * 不报错；加不成的原因（没有报告、没有薄弱维度、题库空）由后端给 409 + 人话。
+ */
+export async function addReportToPlan(sessionId: string): Promise<PlanAddition> {
+  const { data } = await api.post<PlanAddition>(`/sessions/${sessionId}/report/plan`)
+  return data
+}

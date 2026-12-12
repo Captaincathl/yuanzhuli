@@ -42,6 +42,7 @@ erDiagram
     ASSESSMENT_POINT ||--o{ TURN : groups
     QUESTION ||--o{ PRACTICE_RECORD : answered_in
     STUDY_PLAN ||--o{ STUDY_PLAN_DAY : schedules
+    STUDY_PLAN_DAY ||--o{ STUDY_PLAN_ADDITION : receives
     RUBRIC_VERSION ||--o{ RUBRIC_ANCHOR : defines
     RUBRIC_VERSION ||--o{ INTERVIEW_SESSION : scores
 ```
@@ -98,6 +99,7 @@ stateDiagram-v2
 | **I21** | 公司名脱敏是用户级偏好（默认开）；关闭后出站请求（解析、出题、评分、复盘叙述、预览）同时改为发送原文，姓名/手机/邮箱不受开关影响 | `users.mask_company_names` + `app/services/llm.py` |
 | **I22** | 一个用户同时只有一份 `active` 学习计划；窗口过去后旧计划转 `done`，新计划从第二天起重排 7 天 | `app/services/study_plan.py` |
 | **I23** | 计划里同一天只有一行；8:00 的定时任务重跑不会多出一行、也不会换掉已经出过的题 | `UNIQUE(plan_id, day_date)` + `app/scheduler.py` |
+| **I24** | 同一份复盘只能「加入计划」一次；加进来的题**追加**到今天这一行，不替换已经出过的题。凭据是表里的唯一约束，不是比对题号 | `UNIQUE(user_id, session_id)` + `app/services/study_plan.py` |
 
 ## 5. 枚举
 
@@ -333,6 +335,18 @@ CREATE TABLE study_plan_days (
   question_ids TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(question_ids)),
   done        INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0,1)),
   UNIQUE (plan_id, day_date)
+);
+
+-- 「这份复盘加进计划了」的凭据。session_id 刻意不建外键：报告与快照一样，不跟会话表
+-- 相互牵连（见 §2 的两条「故意不画」）。题号以 study_plan_days 里的那一行为准。
+CREATE TABLE study_plan_additions (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  session_id  TEXT NOT NULL,
+  plan_day_id TEXT NOT NULL REFERENCES study_plan_days(id) ON DELETE CASCADE,
+  question_ids TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(question_ids)),
+  created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (user_id, session_id)  -- 一份复盘只加一次（I24）
 );
 
 CREATE TABLE quota_days (

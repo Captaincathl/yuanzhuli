@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 
 import { messageOf } from '@/api/errors'
 import {
@@ -19,6 +20,7 @@ const loadError = ref('')
 const notice = ref('')
 const creating = ref(false)
 const ticking = ref('')
+const route = useRoute()
 
 const today = computed<PlanDay | null>(() => snapshot.value?.today ?? null)
 const days = computed<PlanDay[]>(() => snapshot.value?.plan?.days ?? [])
@@ -70,7 +72,14 @@ async function toggle(day: PlanDay): Promise<void> {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  // 从复盘页「加入 7 天计划」跳过来：带着加了几道，页面不用自己猜
+  const added = Number(route.query.added ?? 0)
+  if (Number.isFinite(added) && added > 0) {
+    notice.value = `已把这场的 ${added} 道薄弱题加进今天的任务，就是上面题单最后几道。`
+  }
+  void load()
+})
 </script>
 
 <template>

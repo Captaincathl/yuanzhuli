@@ -319,7 +319,8 @@ onMounted(async () => {
                 </button>
               </div>
               <p v-if="marked" class="fine">
-                已记为「{{ RESULT_LABELS[marked] }}」。不会的题会进到 7 天计划里（复盘转计划是下一步的票）。
+                已记为「{{ RESULT_LABELS[marked] }}」。标过「会」的题不再进计划和每日三题；
+                想补薄弱项，去复盘报告页点「加入 7 天计划」。
               </p>
             </section>
           </template>

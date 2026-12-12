@@ -2,7 +2,12 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { fetchReport, type DebriefReport, type ReportTurn } from '@/api/reports'
+import {
+  addReportToPlan,
+  fetchReport,
+  type DebriefReport,
+  type ReportTurn,
+} from '@/api/reports'
 import { sessionErrorOf } from '@/api/sessions'
 
 const route = useRoute()
@@ -12,6 +17,9 @@ const sessionId = computed(() => String(route.params.id ?? ''))
 const report = ref<DebriefReport | null>(null)
 const loading = ref(true)
 const error = ref('')
+const adding = ref(false)
+const planNotice = ref('')
+const planFailed = ref(false)
 
 const roomPath = computed(() => ({ name: 'interview', params: { id: sessionId.value } }))
 
@@ -89,6 +97,27 @@ async function load(): Promise<void> {
 
 function backToWorkbench(): void {
   void router.push({ name: 'workbench' })
+}
+
+async function addToPlan(): Promise<void> {
+  if (adding.value) return
+  adding.value = true
+  planNotice.value = ''
+  planFailed.value = false
+  try {
+    const addition = await addReportToPlan(sessionId.value)
+    if (addition.added > 0) {
+      // 加进去的题在计划页的「今日任务」里；把数量带过去，那边不用再猜加了几道
+      void router.push({ name: 'plan', query: { added: String(addition.added) } })
+      return
+    }
+    planNotice.value = '这份复盘已经加过了：今天这几道就是它带来的，不会重复添加。'
+  } catch (failure) {
+    planFailed.value = true
+    planNotice.value = sessionErrorOf(failure).message
+  } finally {
+    adding.value = false
+  }
 }
 
 onMounted(load)
@@ -210,6 +239,22 @@ onMounted(load)
                 <p>{{ action }}</p>
               </li>
             </ol>
+            <div class="plan-add">
+              <button class="btn-primary" type="button" :disabled="adding" @click="addToPlan">
+                <span>{{ adding ? '正在加入…' : '加入 7 天计划' }}</span><span>→</span>
+              </button>
+              <p class="fine plan-add-note">
+                把这一场最弱的两个维度对应的题写进今天的任务：明天起照常每天三道，今天这几道现在就能练。
+              </p>
+              <p
+                v-if="planNotice"
+                class="plan-notice"
+                :class="{ 'is-error': planFailed }"
+                :role="planFailed ? 'alert' : 'status'"
+              >
+                {{ planNotice }}
+              </p>
+            </div>
           </section>
         </aside>
       </div>
@@ -564,6 +609,28 @@ onMounted(load)
 .actions p {
   margin: 0;
   font-size: 13px;
+}
+
+.plan-add {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px dotted var(--rule);
+}
+
+.plan-add-note {
+  margin-top: 10px;
+  line-height: 1.7;
+}
+
+.plan-notice {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.plan-notice.is-error {
+  color: var(--accent);
 }
 
 .insufficient {

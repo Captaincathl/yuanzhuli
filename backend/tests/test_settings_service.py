@@ -22,6 +22,7 @@ from app.models import (
     RefreshToken,
     ResumeProfile,
     StudyPlan,
+    StudyPlanAddition,
     StudyPlanDay,
     Turn,
     User,
@@ -359,13 +360,22 @@ def test_delete_account_hard_deletes_every_row_and_keeps_only_a_fingerprint(
     plan = StudyPlan(id=new_id(), user_id=user.id, status="active")
     db.add(plan)
     db.flush()
+    plan_day = StudyPlanDay(
+        id=new_id(),
+        plan_id=plan.id,
+        day_date="2026-12-13",
+        question_ids=[question.id],
+        done=0,
+    )
+    db.add(plan_day)
+    db.flush()
     db.add(
-        StudyPlanDay(
+        StudyPlanAddition(
             id=new_id(),
-            plan_id=plan.id,
-            day_date="2026-12-13",
+            user_id=user.id,
+            session_id=session.id,
+            plan_day_id=plan_day.id,
             question_ids=[question.id],
-            done=0,
         )
     )
     db.commit()
@@ -401,6 +411,7 @@ def test_delete_account_hard_deletes_every_row_and_keeps_only_a_fingerprint(
         DebriefReport,
         PracticeRecord,
         StudyPlan,
+        StudyPlanAddition,
         StudyPlanDay,
         QuotaDay,
         RefreshToken,
