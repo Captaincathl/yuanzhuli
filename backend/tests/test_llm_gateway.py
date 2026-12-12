@@ -137,3 +137,29 @@ def test_streaming_transport_is_used_and_failures_are_shared_unavailable(monkeyp
     monkeypatch.setattr(llm, "_transport", BrokenTransport())
     with pytest.raises(LLMUnavailable):
         list(llm.stream(purpose="question", messages=_messages()))
+
+
+def test_preview_returns_the_masked_body_without_calling_the_provider(monkeypatch) -> None:
+    class ExplodingTransport:
+        def chat(self, **_kwargs):
+            raise AssertionError("预览不能真的发请求")
+
+    monkeypatch.setattr(llm, "_transport", ExplodingTransport())
+
+    preview = llm.preview(purpose="question", messages=_messages())
+
+    assert preview.purpose == "question"
+    assert preview.messages[0]["content"] == "你是简历解析器，只输出 JSON。"
+    assert "张三" not in preview.messages[1]["content"]
+    assert "[姓名_1]" in preview.messages[1]["content"]
+    assert "[公司_1]" in preview.messages[1]["content"]
+    assert "[公司_1]" in preview.placeholders
+
+
+def test_preview_respects_the_company_masking_switch() -> None:
+    preview = llm.preview(purpose="question", messages=_messages(), mask_companies=False)
+
+    assert "北京字节跳动科技有限公司" in preview.messages[1]["content"]
+    assert "[公司_" not in preview.messages[1]["content"]
+    # 姓名和手机不属于可开关项。
+    assert "张三" not in preview.messages[1]["content"]

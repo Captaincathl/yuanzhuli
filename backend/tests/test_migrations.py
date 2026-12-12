@@ -12,6 +12,7 @@ AUTH_TABLES = {
     "login_codes",
     "refresh_tokens",
     "identities",
+    "deleted_accounts",
     "resume_profiles",
     "job_profiles",
     "rubric_versions",
@@ -88,6 +89,18 @@ def test_debrief_reports_table_caches_the_report_payload() -> None:
         for column in inspect(create_engine(database_url)).get_columns("debrief_reports")
     }
     assert {"session_id", "scoring_version", "status", "payload", "generated_at"} <= columns
+
+
+def test_users_carry_the_company_masking_switch() -> None:
+    database_url = temp_database_url("settings-columns")
+
+    command.upgrade(alembic_config(database_url), "head")
+
+    columns = {
+        column["name"]
+        for column in inspect(create_engine(database_url)).get_columns("users")
+    }
+    assert "mask_company_names" in columns
 
 
 def test_upgrade_head_is_repeatable() -> None:

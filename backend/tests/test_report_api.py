@@ -65,7 +65,7 @@ def _seed_rubric(db) -> None:
 @pytest.fixture
 def port(monkeypatch) -> ApiPort:
     scripted = ApiPort()
-    monkeypatch.setattr(sessions, "default_port", lambda: scripted)
+    monkeypatch.setattr(sessions, "default_port", lambda db, user_id: scripted)
     return scripted
 
 
@@ -153,7 +153,9 @@ def test_report_returns_dimensions_coverage_and_actions(
     token = _token(client, "report@example.com")
     resume_id, job_id = _archives(db, "report@example.com")
     narrator = FakeNarrator()
-    monkeypatch.setattr(sessions, "default_debrief_port", lambda: narrator)
+    monkeypatch.setattr(
+        sessions, "default_debrief_port", lambda db, user_id: narrator
+    )
     session_id = _finished_session(client, token, resume_id, job_id)
 
     response = client.get(f"/api/sessions/{session_id}/report", headers=_headers(token))
@@ -190,7 +192,7 @@ def test_report_falls_back_to_basic_conclusions_when_the_model_is_down(
     monkeypatch.setattr(
         sessions,
         "default_debrief_port",
-        lambda: FakeNarrator(error=llm.LLMUnavailable()),
+        lambda db, user_id: FakeNarrator(error=llm.LLMUnavailable()),
     )
     session_id = _finished_session(client, token, resume_id, job_id)
 
@@ -250,7 +252,9 @@ def test_report_is_only_visible_to_its_owner(
     owner = _token(client, "report-owner@example.com")
     stranger = _token(client, "report-stranger@example.com")
     resume_id, job_id = _archives(db, "report-owner@example.com")
-    monkeypatch.setattr(sessions, "default_debrief_port", lambda: FakeNarrator())
+    monkeypatch.setattr(
+        sessions, "default_debrief_port", lambda db, user_id: FakeNarrator()
+    )
     session_id = _finished_session(client, owner, resume_id, job_id)
 
     response = client.get(f"/api/sessions/{session_id}/report", headers=_headers(stranger))
@@ -263,7 +267,9 @@ def test_overview_lists_finished_sessions_for_review(
 ) -> None:
     token = _token(client, "report-recent@example.com")
     resume_id, job_id = _archives(db, "report-recent@example.com")
-    monkeypatch.setattr(sessions, "default_debrief_port", lambda: FakeNarrator())
+    monkeypatch.setattr(
+        sessions, "default_debrief_port", lambda db, user_id: FakeNarrator()
+    )
     session_id = _finished_session(client, token, resume_id, job_id)
 
     overview = client.get("/api/sessions/overview", headers=_headers(token)).json()

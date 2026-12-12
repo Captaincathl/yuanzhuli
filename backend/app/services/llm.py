@@ -83,6 +83,19 @@ class ChatTransport(Protocol):
     ) -> Iterator[str]: ...
 
 
+@dataclass(frozen=True)
+class Preview:
+    """一次请求的真实出站形状：已脱敏的 messages + 请求里的占位符清单。
+
+    设置页的「查看我将发送给模型的内容」用它，不发起网络请求，也不会碰到供应商 key。
+    """
+
+    purpose: str
+    model: str
+    messages: tuple[dict[str, str], ...]
+    placeholders: tuple[str, ...]
+
+
 # 进程内单一出口。测试通过 monkeypatch 换成确定性假适配器，不需要网络。
 _transport: ChatTransport | None = None
 
@@ -208,6 +221,28 @@ def stream(
             int((time.monotonic() - started) * 1000),
             user_id or "-",
         )
+
+
+def preview(
+    *,
+    purpose: str,
+    messages: Sequence[Mapping[str, str]],
+    mask_companies: bool = True,
+) -> Preview:
+    """算出一次请求真正会发出去的形状，但不发请求、不读供应商 key。
+
+    走的是和 `complete()` 完全相同的 `_prepare()`，所以设置页看到的不是另一套模拟，
+    而是同一段代码产出的脱敏结果；`mask_companies` 由用户的设置页开关决定。
+    """
+    if not messages:
+        raise ValueError("messages 不能为空")
+    prepared, mapping = _prepare(messages, mask_companies=mask_companies)
+    return Preview(
+        purpose=purpose,
+        model=settings.llm_model,
+        messages=tuple(prepared),
+        placeholders=tuple(sorted(mapping)),
+    )
 
 
 def _prepare(

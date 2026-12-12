@@ -26,6 +26,10 @@ _SYSTEM = """你是模拟面试的复盘编辑，负责把已经算好的分数�
 
 
 class DebriefLLMPort:
+    def __init__(self, *, mask_companies: bool = True) -> None:
+        # 复盘叙述也是一次外发请求，公司名开关与出题/评分共用同一个偏好（ADR-0009）。
+        self._mask_companies = mask_companies
+
     def narrate(
         self, *, report: debrief.Report, job_title: str
     ) -> debrief.Narrative:
@@ -37,6 +41,7 @@ class DebriefLLMPort:
             ],
             json_mode=True,
             temperature=0.3,
+            mask_companies=self._mask_companies,
         )
         data = _load(reply.text)
         return debrief.Narrative(

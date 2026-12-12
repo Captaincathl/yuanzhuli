@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..errors import AppError
-from ..models import LoginCode, RefreshToken, User, new_id, utcnow
+from ..models import DeletedAccount, LoginCode, RefreshToken, User, new_id, utcnow
 from .email import EmailSender
 
 
@@ -100,6 +100,16 @@ class AccountDisabled(AuthError):
         super().__init__("账号已被停用")
 
 
+class AccountDeleted(AuthError):
+    """删号后同一邮箱不能再登录；也不允许悄悄重开一个空账号（ADR-0009）。"""
+
+    status_code = 403
+    code = "account_deleted"
+
+    def __init__(self) -> None:
+        super().__init__("这个邮箱的账号已删除，无法再次登录或注册")
+
+
 @dataclass(frozen=True)
 class TokenPair:
     access_token: str
@@ -122,6 +132,30 @@ def _digest(value: str) -> str:
     return hmac.new(
         settings.jwt_secret.encode("utf-8"), value.encode("utf-8"), hashlib.sha256
     ).hexdigest()
+
+
+def email_fingerprint(email: str) -> str:
+    """删号留下的唯一痕迹：不可逆的邮箱指纹，用来拒绝同一邮箱再次登录。
+
+    密钥用 `MASTER_KEY`（缺失时退回 JWT 密钥）：JWT 密钥会轮换，一换指纹就全部
+    对不上，被删的邮箱又能登录了；主密钥本来就和「数据能不能读」绑定，不会被单独轮换。
+    """
+    key = settings.master_key or settings.jwt_secret
+    return hmac.new(
+        key.encode("utf-8"),
+        f"email:{normalize_email(email)}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _ensure_not_deleted(db: Session, email: str) -> None:
+    deleted = db.scalar(
+        select(DeletedAccount.email_hash).where(
+            DeletedAccount.email_hash == email_fingerprint(email)
+        )
+    )
+    if deleted is not None:
+        raise AccountDeleted()
 
 
 def _timestamp(moment: datetime) -> int:
@@ -209,6 +243,7 @@ def request_login_code(
     """签发一枚验证码并交给发信端口；返回明文仅供调用方（开发环境回显）。"""
     email = normalize_email(email)
     now = now or utcnow()
+    _ensure_not_deleted(db, email)
 
     last = db.scalar(
         select(LoginCode)
@@ -284,6 +319,7 @@ def verify_login_code(
 ) -> TokenPair:
     email = normalize_email(email)
     now = now or utcnow()
+    _ensure_not_deleted(db, email)
 
     row = _latest_code(db, email)
     if (

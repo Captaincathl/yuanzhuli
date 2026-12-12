@@ -9,6 +9,7 @@ from ..config import settings
 from ..models import JobProfile
 from ..services import job_parse
 from ..services import jobs as job_service
+from ..services import settings as settings_service
 from ..services.jobs import COMPANY_MAX, JD_TEXT_MAX, TITLE_MAX
 from .deps import CurrentUser, DbSession
 
@@ -124,8 +125,12 @@ def create_job(payload: JobIn, user: CurrentUser, db: DbSession) -> JobOut:
 
 
 @router.post("/parse", response_model=JdParseOut)
-def parse_jd(payload: JdParseIn, user: CurrentUser) -> JdParseOut:
-    draft = job_parse.parse_jd_text(user.id, payload.text)
+def parse_jd(payload: JdParseIn, user: CurrentUser, db: DbSession) -> JdParseOut:
+    draft = job_parse.parse_jd_text(
+        user.id,
+        payload.text,
+        mask_companies=settings_service.company_masking_enabled(db, user.id),
+    )
     return JdParseOut(
         company=draft.company,
         title=draft.title,

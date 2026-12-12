@@ -94,6 +94,8 @@ stateDiagram-v2
 | **I17** | 岗位档案的公司名与 JD 原文落库前必须加密；`jd_parsed` 里不得出现公司名明文（正文提到公司名时替换为 `[公司]`） | `app/services/jobs.py` + `app/security/crypto.py` |
 | **I18** | 同一时刻只有一个 `active` 评分版本；老版本转 `retired`，锚点不动 | 部分唯一索引 `WHERE status = 'active'` |
 | **I19** | 回答少于 10 字不计轮、不记「信息不足」，直接换下一个考核点；收尾轮不评维度分但评表达结构 | `app/services/interview_engine.py` |
+| **I20** | 删号是硬删除：业务数据逐表清空、上传件删除；唯一留下的痕迹是不可逆的邮箱指纹（HMAC），用于拒绝同一邮箱再次登录 | `app/services/settings.py` + `deleted_accounts` |
+| **I21** | 公司名脱敏是用户级偏好（默认开）；关闭后出站请求（解析、出题、评分、复盘叙述、预览）同时改为发送原文，姓名/手机/邮箱不受开关影响 | `users.mask_company_names` + `app/services/llm.py` |
 
 ## 5. 枚举
 
@@ -119,8 +121,15 @@ CREATE TABLE users (
   email_verified_at TEXT,
   status            TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','disabled')),
   plan              TEXT NOT NULL DEFAULT 'free' CHECK (plan IN ('free','pro')),
+  mask_company_names INTEGER NOT NULL DEFAULT 1,  -- 设置页开关：0 = 公司名按原文外发
   last_login_at     TEXT,
   created_at        TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 删号后只剩这一行：邮箱 HMAC 指纹，用于拒绝同一邮箱重新登录；无邮箱明文、无外键
+CREATE TABLE deleted_accounts (
+  email_hash TEXT PRIMARY KEY,
+  deleted_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 -- 注册前就要写入（此时还没有 user 行），所以 email 只做普通列，不建外键
@@ -354,6 +363,7 @@ CREATE TABLE llm_usage_log (
 | 姓名 / 手机 / 邮箱 / 公司名 / 学校 | `parsed` 内占位符 + `secrets_enc` 加密 | 占位符替换，请求级映射 |
 | 身份证 / 银行卡 / 薪资 | 不进入 `parsed` v1（原文本身加密） | 出站整体替换，绝不外发 |
 | 项目名 / 技术栈 / JD 关键词 | 明文（`parsed` / `jd_parsed`） | 默认保留 |
+| 公司名开关 `users.mask_company_names` | 明文（0/1） | 打开时替换；关闭后解析、出题、评分与预览都按原文发送 |
 | `llm_usage_log` | 明文，但只有 token 数与用途 | —— |
 
 注意 `parsed` 是 JSON 字段，**不要把加密字段塞进 JSON**（JSON 一旦序列化就没法按字段解密）。姓名、手机这些要么拆成独立加密列，要么在 `parsed` 里存占位符、真实值另放 `secrets_enc`。**v1 采用后者**：`parsed` 只放可用于推理的内容与占位符，真实值统一进 `secrets_enc` 一个 BLOB。
@@ -375,7 +385,8 @@ CREATE TABLE llm_usage_log (
 | 验证码存储 | 只存 hash | 库泄露不等于账号被接管 |
 | 限流 | 单进程内存计数；60 秒发信间隔直接看 `login_codes.created_at` | SQLite 每次写都要拿库锁，登录接口不该再制造写热点 |
 | 第三方登录 | `identities` 表预留，MVP 不写逻辑 | 程序员群体 GitHub 登录更顺，但国内可达性与回调域名是后话 |
-| 删除账号 | 级联硬删 + 撤销全部 refresh token | PRD 承诺「一键删除」，软删不算实现 |
+| 删除账号 | 级联硬删 + 撤销全部 refresh token + 写邮箱指纹 | PRD 承诺「一键删除」，软删不算实现；指纹只用于拒绝同一邮箱再次登录 |
+| 删号后的登录 | `deleted_accounts` 命中即 403 `account_deleted` | 数据已不存在，不能让同一邮箱悄悄开一个空账号冒充「恢复」 |
 
 **为什么 `login_codes` 没有 `user_id` 外键**：验证码在注册前就要签发，此时用户行还不存在。用 email 关联是刻意的，代价是清理任务要按 `created_at` 扫过期行。
 

@@ -66,7 +66,7 @@ def _seed_rubric(db) -> None:
 @pytest.fixture
 def port(monkeypatch) -> ApiPort:
     scripted = ApiPort()
-    monkeypatch.setattr(sessions, "default_port", lambda: scripted)
+    monkeypatch.setattr(sessions, "default_port", lambda db, user_id: scripted)
     return scripted
 
 

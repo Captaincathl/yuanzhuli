@@ -10,6 +10,7 @@ declare module 'vue' {
     ElDialog: typeof import('element-plus/es')['ElDialog']
     ElInput: typeof import('element-plus/es')['ElInput']
     ElInputNumber: typeof import('element-plus/es')['ElInputNumber']
+    ElSwitch: typeof import('element-plus/es')['ElSwitch']
     JobEditorDialog: typeof import('./src/components/JobEditorDialog.vue')['default']
     ResumeContentDialog: typeof import('./src/components/ResumeContentDialog.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']

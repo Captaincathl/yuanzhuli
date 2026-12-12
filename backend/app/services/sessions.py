@@ -37,6 +37,7 @@ from . import interview_engine as engine
 from . import jobs as job_service
 from . import resumes as resume_service
 from . import rubric as rubric_service
+from .settings import company_masking_enabled
 
 logger = logging.getLogger("app.sessions")
 
@@ -106,16 +107,18 @@ class ReportView:
     payload: dict[str, object]
 
 
-def default_port() -> engine.InterviewPort:
+def default_port(db: Session, user_id: str) -> engine.InterviewPort:
     from .interview_llm import InterviewLLMPort
 
-    return InterviewLLMPort()
+    # 用户关掉「隐藏公司名」后，出题/评分也应使用同一偏好（ADR-0009）。
+    return InterviewLLMPort(mask_companies=company_masking_enabled(db, user_id))
 
 
-def default_debrief_port() -> debrief.Narrator:
+def default_debrief_port(db: Session, user_id: str) -> debrief.Narrator:
     from .debrief_llm import DebriefLLMPort
 
-    return DebriefLLMPort()
+    # 复盘叙述同样是一次外发请求，跟随同一个公司名脱敏开关。
+    return DebriefLLMPort(mask_companies=company_masking_enabled(db, user_id))
 
 
 def create_session(
@@ -151,7 +154,7 @@ def create_session(
     job_context = _job_context(job_snapshot)
 
     current_rubric = rubric_service.current(db)
-    selected_port = port or default_port()
+    selected_port = port or default_port(db, user_id)
     # 额度已经用尽就不必再花一次模型调用；真正的扣减仍在出题成功后用 UPSERT 原子完成。
     if quota.remaining_interviews(db, user_id, now=moment) <= 0:
         raise quota.QuotaExhausted(
@@ -248,7 +251,7 @@ def answer_session(
 
     current_rubric = rubric_service.require_scorable(db, session.scoring_version)
     state = _state(view)
-    selected_port = port or default_port()
+    selected_port = port or default_port(db, user_id)
     result = engine.respond(
         state,
         answer,
@@ -331,7 +334,7 @@ def stream_next_question(
         return
 
     state = _state(view)
-    selected_port = port or default_port()
+    selected_port = port or default_port(db, user_id)
     pieces: list[str] = []
     for delta in engine.ask_stream(state, port=selected_port):
         pieces.append(delta)
@@ -359,7 +362,7 @@ def hint_session(
     if session.status != "ongoing":
         raise engine.SessionNotOngoing()
     state = _state(view)
-    selected_port = port or default_port()
+    selected_port = port or default_port(db, user_id)
     text = engine.hint(state, port=selected_port)
     session.current_hint = text
     session.hint_used = 1
@@ -488,7 +491,7 @@ def report_session(
         incomplete=report_incomplete,
     )
     payload = debrief.to_payload(base)
-    selected = port or default_debrief_port()
+    selected = port or default_debrief_port(db, user_id)
     try:
         narrative = selected.narrate(
             report=base,
@@ -668,12 +671,14 @@ def _state(view: SessionView) -> engine.SessionState:
 
 
 def _resume_snapshot(row: ResumeProfile) -> dict[str, object]:
-    # 快照不放 secrets_enc：parsed 已是占位符，面试出题不需要真实姓名/手机。
+    # parsed 仍是占位符；secrets_enc 以密文随快照冻结，出题时才能还原公司名并按用户偏好
+    # 决定是否发原文（开关关闭时姓名/手机仍由网关脱敏）。档案删除后快照依然自足。
     return {
         "id": row.id,
         "name": row.name,
         "direction": row.direction,
         "parsed": row.parsed,
+        "secrets_enc": _b64(row.secrets_enc),
     }
 
 
@@ -688,11 +693,12 @@ def _job_snapshot(row: JobProfile) -> dict[str, object]:
 
 def _resume_context(snapshot: dict[str, object]) -> dict[str, object]:
     parsed = snapshot.get("parsed")
+    secrets = _unb64(snapshot.get("secrets_enc"))
     return {
         "id": snapshot.get("id"),
         "name": snapshot.get("name"),
         "direction": snapshot.get("direction"),
-        "parsed": resume_content.open_parsed(parsed if isinstance(parsed, dict) else {}, None),
+        "parsed": resume_content.open_parsed(parsed if isinstance(parsed, dict) else {}, secrets),
     }
 
 

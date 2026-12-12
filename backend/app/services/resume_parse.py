@@ -23,6 +23,7 @@ from ..security import crypto
 from . import llm, masking, resume_content
 from .llm_json import load_json_object
 from .resumes import get_resume
+from .settings import company_masking_enabled
 
 logger = logging.getLogger("app.resume_parse")
 
@@ -69,10 +70,11 @@ def parse_resume_text(
         raise resume_content.ResumeInvalid(f"简历文本最多 {RAW_TEXT_MAX} 字")
 
     row = get_resume(db, user_id, resume_id)
+    mask_companies = company_masking_enabled(db, user_id)
 
     cached = _cached_draft(row, cleaned)
     if cached is not None:
-        masked = masking.mask_text(cleaned)
+        masked = masking.mask_text(cleaned, mask_companies=mask_companies)
         return ParseDraft(
             parsed=cached, masked_text=masked.text, cached=True, degraded=False, error=None
         )
@@ -92,10 +94,11 @@ def parse_resume_text(
             ],
             json_mode=True,
             temperature=0.1,
+            mask_companies=mask_companies,
             user_id=user_id,
         )
     except llm.LLMUnavailable as exc:
-        masked = masking.mask_text(cleaned)
+        masked = masking.mask_text(cleaned, mask_companies=mask_companies)
         return _degraded(masked.text, exc.message)
 
     masked_text = reply.masked_input or cleaned

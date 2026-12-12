@@ -41,6 +41,10 @@ class User(Base):
     plan: Mapped[str] = mapped_column(
         String(16), nullable=False, default="free", server_default="free"
     )
+    # 设置页的「公司名脱敏」开关；默认打开。存 0/1，SQLite 没有布尔类型。
+    mask_company_names: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=utcnow, server_default=_ROW_CREATED_AT
@@ -121,5 +125,20 @@ class Identity(Base):
     provider: Mapped[str] = mapped_column(String(16), nullable=False)
     subject: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utcnow, server_default=_ROW_CREATED_AT
+    )
+
+
+class DeletedAccount(Base):
+    """删号后的邮箱指纹：只证明「这个邮箱注销过」，不含任何可还原的个人数据。
+
+    主键是 HMAC(email)，不可逆；没有外键、没有邮箱明文。登录接口先查这张表，
+    命中就拒绝，所以删号后同一邮箱不能重新注册（取舍见 ADR-0009）。
+    """
+
+    __tablename__ = "deleted_accounts"
+
+    email_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    deleted_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=utcnow, server_default=_ROW_CREATED_AT
     )

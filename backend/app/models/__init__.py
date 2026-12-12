@@ -1,6 +1,6 @@
 """模型包：导入即注册到 Base.metadata，Alembic 与环境共用同一份元数据。"""
 
-from .auth import Identity, LoginCode, RefreshToken, User
+from .auth import DeletedAccount, Identity, LoginCode, RefreshToken, User
 from .base import new_id, utcnow
 from .interview import AssessmentPoint, DebriefReport, InterviewSession, QuotaDay, Turn
 from .job import JobProfile
@@ -10,6 +10,7 @@ from .rubric import RubricAnchor, RubricVersion
 __all__ = [
     "AssessmentPoint",
     "DebriefReport",
+    "DeletedAccount",
     "Identity",
     "InterviewSession",
     "JobProfile",
