@@ -1,16 +1,29 @@
-"""面试会话的路由：开场、续答、收尾。界面在下一张票，这里只交付可测试的接口。"""
+"""面试会话的路由：开场、流式续答、提示、跳过、续答入口与收尾。"""
 
+import json
+import logging
+from collections.abc import Iterator
 from datetime import UTC, datetime
 
 from fastapi import APIRouter
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_serializer
 
+from ..db import SessionLocal
+from ..errors import AppError
 from ..models import Turn
 from ..services import interview_engine, quota
 from ..services import sessions as session_service
 from .deps import CurrentUser, DbSession
 
 router = APIRouter(prefix="/sessions", tags=["面试会话"])
+logger = logging.getLogger("app.sessions.api")
+
+_SSE_HEADERS = {
+    "Cache-Control": "no-cache",
+    "Connection": "keep-alive",
+    "X-Accel-Buffering": "no",
+}
 
 
 class StartIn(BaseModel):
@@ -63,6 +76,8 @@ class SessionOut(BaseModel):
     incomplete: bool
     current_question: str | None
     current_point_idx: int | None
+    current_hint: str | None
+    hint_used: bool
     started_at: datetime
     last_activity_at: datetime
     ended_at: datetime | None
@@ -86,6 +101,16 @@ class AnswerOut(BaseModel):
     next_question: str | None
 
 
+class HintOut(BaseModel):
+    session: SessionOut
+    hint: str
+
+
+class OverviewOut(BaseModel):
+    ongoing: list[SessionOut]
+    quota: dict[str, object]
+
+
 def _turn_out(turn: Turn) -> TurnOut:
     return TurnOut(
         idx=turn.idx,
@@ -102,7 +127,7 @@ def _turn_out(turn: Turn) -> TurnOut:
     )
 
 
-def _session_out(db: DbSession, user: CurrentUser, view: session_service.SessionView) -> SessionOut:
+def _session_out(db: DbSession, user_id: str, view: session_service.SessionView) -> SessionOut:
     session = view.session
     return SessionOut(
         id=session.id,
@@ -116,6 +141,8 @@ def _session_out(db: DbSession, user: CurrentUser, view: session_service.Session
         incomplete=bool(session.incomplete),
         current_question=session.current_question,
         current_point_idx=session.current_point_idx,
+        current_hint=session.current_hint,
+        hint_used=bool(session.hint_used),
         started_at=session.started_at,
         last_activity_at=session.last_activity_at,
         ended_at=session.ended_at,
@@ -134,6 +161,90 @@ def _session_out(db: DbSession, user: CurrentUser, view: session_service.Session
         turns=[_turn_out(turn) for turn in view.turns],
         resume=session_service.resume_snapshot_view(session.resume_snapshot),
         job=session_service.job_snapshot_view(session.job_snapshot),
+        quota=quota.quota_snapshot(db, user_id),
+    )
+
+
+def _event(name: str, payload: dict[str, object]) -> str:
+    return f"event: {name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def _error_event(exc: AppError) -> str:
+    payload: dict[str, object] = {
+        "code": exc.code,
+        "message": exc.message,
+        "retryable": True,
+    }
+    payload.update(exc.extra)
+    return _event("error", payload)
+
+
+def _question_events(user_id: str, session_id: str) -> Iterator[str]:
+    # 流可能比请求依赖活得更久：这里自己开一个 Session，不依赖 yield 依赖的生命周期。
+    try:
+        with SessionLocal() as stream_db:
+            for kind, payload in session_service.stream_next_question(
+                stream_db, user_id, session_id
+            ):
+                if kind == "delta":
+                    yield _event("question.delta", {"text": str(payload)})
+                    continue
+                if not isinstance(payload, session_service.SessionView):
+                    raise RuntimeError("出题流出去了未预期的载荷")
+                session = _session_out(stream_db, user_id, payload)
+                yield _event(
+                    "question.done",
+                    {
+                        "question": session.current_question,
+                        "session": session.model_dump(mode="json"),
+                    },
+                )
+    except AppError as exc:
+        yield _error_event(exc)
+    except Exception:
+        logger.exception("面试出题流中断 session=%s", session_id)
+        yield _event(
+            "error",
+            {
+                "code": "llm_unavailable",
+                "message": "模型服务暂时不可用，请稍后重试",
+                "retryable": True,
+            },
+        )
+
+
+def _answer_events(
+    user_id: str,
+    session_id: str,
+    session: SessionOut,
+    turn: TurnOut,
+    *,
+    skip: bool,
+) -> Iterator[str]:
+    # 这一轮与状态已经在返回响应前落库并序列化；流只负责「下一题」，断线不丢已答内容。
+    yield _event(
+        "turn.accepted",
+        {
+            "turn": turn.model_dump(mode="json"),
+            "session": session.model_dump(mode="json"),
+        },
+    )
+    # 过短回答没有评分环节，不该发一个永远不会兑现的 score.pending。
+    if not skip and turn.quality != "too_short":
+        yield _event("score.pending", {"turn_idx": turn.idx})
+    if session.status != "ongoing":
+        yield _event("session.finished", {"session": session.model_dump(mode="json")})
+        return
+    yield from _question_events(user_id, session_id)
+
+
+@router.get("/overview", response_model=OverviewOut)
+def overview(user: CurrentUser, db: DbSession) -> OverviewOut:
+    return OverviewOut(
+        ongoing=[
+            _session_out(db, user.id, view)
+            for view in session_service.ongoing_sessions(db, user.id)
+        ],
         quota=quota.quota_snapshot(db, user.id),
     )
 
@@ -147,29 +258,88 @@ def start_session(payload: StartIn, user: CurrentUser, db: DbSession) -> Session
         resume_id=payload.resume_id,
         mode=payload.mode,
         strength=payload.strength,
+        # 第一题留给面试间的 SSE：开场响应只带考核点，首字更快。
+        defer_question=True,
     )
-    return _session_out(db, user, view)
+    return _session_out(db, user.id, view)
 
 
 @router.get("/{session_id}", response_model=SessionOut)
 def get_session(session_id: str, user: CurrentUser, db: DbSession) -> SessionOut:
-    return _session_out(db, user, session_service.get_session(db, user.id, session_id))
+    return _session_out(db, user.id, session_service.get_session(db, user.id, session_id))
 
 
-@router.post("/{session_id}/answer", response_model=AnswerOut)
+@router.post("/{session_id}/answer")
 def answer_session(
     session_id: str, payload: AnswerIn, user: CurrentUser, db: DbSession
-) -> AnswerOut:
-    view = session_service.answer_session(db, user.id, session_id, payload.answer)
-    return AnswerOut(
-        session=_session_out(db, user, session_service.SessionView(
+) -> StreamingResponse:
+    # 先同步落这一轮：归属/状态错误要返回真正的 404/409，而不是流里一句报错。
+    view = session_service.answer_session(
+        db, user.id, session_id, payload.answer, defer_question=True
+    )
+    session = _session_out(
+        db,
+        user.id,
+        session_service.SessionView(
             session=view.session, points=view.points, turns=view.turns
-        )),
-        turn=_turn_out(view.turn),
-        next_question=view.next_question,
+        ),
+    )
+    return StreamingResponse(
+        _answer_events(
+            user.id, session_id, session, _turn_out(view.turn), skip=False
+        ),
+        media_type="text/event-stream",
+        headers=_SSE_HEADERS,
+    )
+
+
+@router.post("/{session_id}/skip")
+def skip_question(session_id: str, user: CurrentUser, db: DbSession) -> StreamingResponse:
+    view = session_service.answer_session(
+        db, user.id, session_id, "", skip=True, defer_question=True
+    )
+    session = _session_out(
+        db,
+        user.id,
+        session_service.SessionView(
+            session=view.session, points=view.points, turns=view.turns
+        ),
+    )
+    return StreamingResponse(
+        _answer_events(user.id, session_id, session, _turn_out(view.turn), skip=True),
+        media_type="text/event-stream",
+        headers=_SSE_HEADERS,
+    )
+
+
+@router.post("/{session_id}/question")
+def regenerate_question(session_id: str, user: CurrentUser, db: DbSession) -> StreamingResponse:
+    """断线或模型超时后的重试入口：只补当前这一题，不重复计轮、不再扣额度。"""
+    view = session_service.get_session(db, user.id, session_id)
+    if view.session.status != "ongoing":
+        raise interview_engine.SessionNotOngoing()
+    return StreamingResponse(
+        _question_events(user.id, session_id),
+        media_type="text/event-stream",
+        headers=_SSE_HEADERS,
+    )
+
+
+@router.post("/{session_id}/hint", response_model=HintOut)
+def request_hint(session_id: str, user: CurrentUser, db: DbSession) -> HintOut:
+    view = session_service.hint_session(db, user.id, session_id)
+    return HintOut(
+        session=_session_out(
+            db,
+            user.id,
+            session_service.SessionView(
+                session=view.session, points=view.points, turns=view.turns
+            ),
+        ),
+        hint=view.hint,
     )
 
 
 @router.post("/{session_id}/end", response_model=SessionOut)
 def end_session(session_id: str, user: CurrentUser, db: DbSession) -> SessionOut:
-    return _session_out(db, user, session_service.end_session(db, user.id, session_id))
+    return _session_out(db, user.id, session_service.end_session(db, user.id, session_id))

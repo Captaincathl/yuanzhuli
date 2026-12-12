@@ -26,6 +26,12 @@ _PLAN_SYSTEM = """你是模拟面试的出题人。根据岗位 JD 与候选人�
 _ASK_SYSTEM = """你是技术面试官。一次只问一个问题，口语化、具体、可回答，不要给提示或答案，
 不要重复候选人已经说过的内容。问题控制在 60 字以内。"""
 
+_HINT_SYSTEM = """你是面试官的助手，只给方向，不给答案。
+规则：
+1. 不直接说出答案、不列技术方案、不替候选人编造项目事实。
+2. 用一句提示指向可以展开的维度（如取舍、指标、边界、复盘），不超过 60 字。
+3. 不要复述问题，也不要评价候选人。"""
+
 _EVALUATE_SYSTEM = """你是严格的技术面试评分员。根据评分锚点评价候选人的回答。
 规则：
 1. 只输出 JSON：{"quality":"answered|unknown|off_topic","score":1-5|null,
@@ -92,35 +98,50 @@ class InterviewLLMPort:
         history: tuple[engine.TurnState, ...],
         state: engine.SessionState,
     ) -> str:
-        if point is None:
-            target = "本场考核点已经问完，进入收尾：请候选人补充一个他认为最值得说的点。"
-        else:
-            target = (
-                f"考核点：{point.label}（{point.dimension}），第 {layer} 层追问。"
-                f"这一层要换一个角度，不要重复上一层的问题。"
-            )
-        transcript = [
-            {"question": turn.question, "answer": turn.answer, "quality": turn.quality}
-            for turn in history[-6:]
-        ]
+        messages = _ask_messages(point=point, layer=layer, history=history, state=state)
         reply = llm.complete(
             purpose="followup" if history else "question",
+            messages=messages,
+            temperature=0.5,
+        )
+        return reply.text.strip()
+
+    def ask_stream(
+        self,
+        *,
+        point: engine.PointState | None,
+        layer: int,
+        history: tuple[engine.TurnState, ...],
+        state: engine.SessionState,
+    ):
+        messages = _ask_messages(point=point, layer=layer, history=history, state=state)
+        return llm.stream(
+            purpose="followup" if history else "question",
+            messages=messages,
+            temperature=0.5,
+        )
+
+    def hint(
+        self,
+        *,
+        point: engine.PointState | None,
+        question: str,
+        layer: int,
+    ) -> str:
+        target = f"考核点：{point.label}（{point.dimension}）" if point else "收尾轮"
+        reply = llm.complete(
+            purpose="hint",
             messages=[
-                {"role": "system", "content": _ASK_SYSTEM},
+                {"role": "system", "content": _HINT_SYSTEM},
                 {
                     "role": "user",
                     "content": json.dumps(
-                        {
-                            "task": target,
-                            "mode": state.mode,
-                            "history": transcript,
-                            "round": state.rounds_used + 1,
-                        },
+                        {"task": target, "layer": layer, "question": question},
                         ensure_ascii=False,
                     ),
                 },
             ],
-            temperature=0.5,
+            temperature=0.4,
         )
         return reply.text.strip()
 
@@ -208,6 +229,41 @@ class InterviewLLMPort:
             structure_score=_score(data.get("structure_score")),
             evidence=tuple(str(item) for item in evidence) if isinstance(evidence, list) else (),
         )
+
+
+def _ask_messages(
+    *,
+    point: engine.PointState | None,
+    layer: int,
+    history: tuple[engine.TurnState, ...],
+    state: engine.SessionState,
+) -> list[dict[str, str]]:
+    if point is None:
+        target = "本场考核点已经问完，进入收尾：请候选人补充一个他认为最值得说的点。"
+    else:
+        target = (
+            f"考核点：{point.label}（{point.dimension}），第 {layer} 层追问。"
+            f"这一层要换一个角度，不要重复上一层的问题。"
+        )
+    transcript = [
+        {"question": turn.question, "answer": turn.answer, "quality": turn.quality}
+        for turn in history[-6:]
+    ]
+    return [
+        {"role": "system", "content": _ASK_SYSTEM},
+        {
+            "role": "user",
+            "content": json.dumps(
+                {
+                    "task": target,
+                    "mode": state.mode,
+                    "history": transcript,
+                    "round": state.rounds_used + 1,
+                },
+                ensure_ascii=False,
+            ),
+        },
+    ]
 
 
 def _load(text: str) -> dict[str, Any]:

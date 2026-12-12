@@ -1,16 +1,21 @@
 """面试引擎的缝：纯状态机，假端口，无网络、无数据库。"""
 
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
 
 from app.services.interview_engine import (
     MIN_ANSWER_CHARS,
+    InterviewRuleError,
     RoundsBelowMinimum,
     SessionNotOngoing,
     TurnEvaluation,
     apply_idle_timeout,
+    ask_stream,
     finish,
+    hint,
+    question_cursor,
     respond,
     start,
 )
@@ -63,6 +68,13 @@ class FakePort:
     def evaluate_closing(self, *, question, answer, rubric):
         return TurnEvaluation(quality="answered", structure_score=3, evidence=("收尾的原话",))
 
+    def hint(self, *, point, question, layer):
+        return "可以从取舍和指标这两个方向想想。"
+
+    def ask_stream(self, *, point, layer, history, state):
+        yield "这是"
+        yield "流式问题"
+
 
 def _rubric() -> Rubric:
     return Rubric(
@@ -99,6 +111,29 @@ def test_start_builds_four_points_and_the_first_question() -> None:
     assert [point.target_layers for point in result.state.points] == [3, 3, 3, 3]
     assert result.state.current_point_idx == 0
     assert result.state.points[0].label == "项目经历"
+
+
+def test_start_can_defer_the_first_question_to_the_streaming_room() -> None:
+    port = FakePort(questions=["不该在这里被问到"])
+
+    result = start(
+        mode="resume_job",
+        strength="standard",
+        port=port,
+        resume={"name": "后端版"},
+        job={"title": "后端工程师"},
+        rubric=_rubric(),
+        defer_question=True,
+    )
+
+    assert result.question == ""
+    assert result.state.current_question is None
+    assert result.state.current_point_idx == 0
+    assert len(result.state.points) == 4
+    assert port.ask_calls == []
+    # 流式出题时再问第一题。
+    chunks = list(ask_stream(result.state, port=port))
+    assert "".join(chunks)
 
 
 def test_quick_mode_caps_each_point_at_one_layer() -> None:
@@ -188,9 +223,10 @@ def test_a_point_stops_at_three_layers_then_moves_to_the_next_one() -> None:
     assert state.current_point_idx == 1
 
 
-def test_too_short_answer_does_not_count_a_round_or_insufficient_and_skips_the_point() -> None:
-    port = FakePort()
-    state = _start(port).state
+def test_too_short_answer_does_not_count_a_round_and_stays_on_the_same_question() -> None:
+    port = FakePort(questions=["先讲讲你最近做的项目"])
+    started = _start(port)
+    state = started.state
 
     result = respond(state, "不知道", port=port, rubric=_rubric())
 
@@ -198,8 +234,11 @@ def test_too_short_answer_does_not_count_a_round_or_insufficient_and_skips_the_p
     assert result.turn.insufficient is False
     assert result.state.rounds_used == 0
     assert result.state.points[0].layers_used == 0
-    assert result.state.current_point_idx == 1
+    assert result.state.current_point_idx == 0
+    assert result.state.current_question == started.question
+    assert result.next_question == started.question
     assert len(port.eval_calls) == 0
+    assert len(port.ask_calls) == 1
 
 
 def test_six_answered_rounds_finish_a_quick_session() -> None:
@@ -323,3 +362,62 @@ def test_answer_shorter_than_ten_chars_is_too_short() -> None:
     result = respond(state, short, port=port, rubric=_rubric())
 
     assert result.turn.quality == "too_short"
+
+
+def test_skip_records_insufficient_and_counts_a_round_without_scoring() -> None:
+    port = FakePort()
+    state = _start(port).state
+
+    result = respond(state, "", port=port, rubric=_rubric(), skip=True)
+
+    assert result.turn.quality == "skipped"
+    assert result.turn.insufficient is True
+    assert result.turn.score is None
+    assert result.state.rounds_used == 1
+    assert result.state.points[0].layers_used == 1
+    assert result.state.points[0].evidence_state == "pending"
+    assert result.state.current_point_idx == 1
+    assert port.eval_calls == []
+    assert result.next_question
+
+
+def test_defer_question_leaves_the_next_question_to_the_streaming_caller() -> None:
+    port = FakePort()
+    state = _start(port).state
+    asked_before = len(port.ask_calls)
+
+    result = respond(
+        state,
+        "这是一个足够长的回答，包含具体做法和结果。",
+        port=port,
+        rubric=_rubric(),
+        defer_question=True,
+    )
+
+    assert result.next_question is None
+    assert result.state.current_question is None
+    assert result.state.status == "ongoing"
+    assert len(port.ask_calls) == asked_before
+    # 下一题的上下文仍可从状态里读出来，交给流式出题。
+    point, layer = question_cursor(result.state)
+    assert point is not None
+    assert (point.idx, layer) == (1, 1)
+
+
+def test_ask_stream_prefers_the_port_streaming_method() -> None:
+    port = FakePort()
+    state = _start(port).state
+
+    chunks = list(ask_stream(state, port=port))
+
+    assert chunks == ["这是", "流式问题"]
+
+
+def test_hint_returns_direction_and_requires_a_current_question() -> None:
+    port = FakePort()
+    state = _start(port).state
+
+    assert hint(state, port=port) == "可以从取舍和指标这两个方向想想。"
+
+    with pytest.raises(InterviewRuleError):
+        hint(replace(state, current_question=None), port=port)

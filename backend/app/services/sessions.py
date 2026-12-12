@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import base64
 import logging
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from ..config import settings
 from ..errors import AppError
 from ..models import (
     AssessmentPoint,
@@ -69,6 +71,14 @@ class AnswerView:
     next_question: str | None
 
 
+@dataclass(frozen=True)
+class HintView:
+    session: InterviewSession
+    points: list[AssessmentPoint]
+    turns: list[Turn]
+    hint: str
+
+
 def default_port() -> engine.InterviewPort:
     from .interview_llm import InterviewLLMPort
 
@@ -83,6 +93,7 @@ def create_session(
     resume_id: str | None = None,
     mode: str = "resume_job",
     strength: str = "standard",
+    defer_question: bool = False,
     now: datetime | None = None,
     port: engine.InterviewPort | None = None,
 ) -> SessionView:
@@ -108,8 +119,13 @@ def create_session(
 
     current_rubric = rubric_service.current(db)
     selected_port = port or default_port()
-    # 先扣额度、再出题：额度已经用尽时不必再花两次模型调用。
-    quota.charge_interview(db, user_id, now=moment)
+    # 额度已经用尽就不必再花一次模型调用；真正的扣减仍在出题成功后用 UPSERT 原子完成。
+    if quota.remaining_interviews(db, user_id, now=moment) <= 0:
+        raise quota.QuotaExhausted(
+            settings.free_daily_interviews,
+            quota.resets_at(moment),
+            quota.seconds_until_reset(moment),
+        )
     started = engine.start(
         mode=mode,
         strength=strength,
@@ -117,7 +133,10 @@ def create_session(
         resume=resume_context,
         job=job_context,
         rubric=current_rubric,
+        defer_question=defer_question,
     )
+    # 出题成功后才扣额度：模型不可用不该烧掉用户今天的名额。
+    quota.charge_interview(db, user_id, now=moment)
 
     session = InterviewSession(
         id=new_id(),
@@ -183,6 +202,8 @@ def answer_session(
     session_id: str,
     answer: str,
     *,
+    skip: bool = False,
+    defer_question: bool = False,
     now: datetime | None = None,
     port: engine.InterviewPort | None = None,
 ) -> AnswerView:
@@ -195,7 +216,14 @@ def answer_session(
     current_rubric = rubric_service.require_scorable(db, session.scoring_version)
     state = _state(view)
     selected_port = port or default_port()
-    result = engine.respond(state, answer, port=selected_port, rubric=current_rubric)
+    result = engine.respond(
+        state,
+        answer,
+        port=selected_port,
+        rubric=current_rubric,
+        skip=skip,
+        defer_question=defer_question,
+    )
 
     point_by_idx = {point.idx: point for point in view.points}
     point_id = (
@@ -216,7 +244,7 @@ def answer_session(
         structure_score=result.turn.structure_score,
         evidence=list(result.turn.evidence),
         insufficient=int(result.turn.insufficient),
-        hint_used=int(result.turn.hint_used),
+        hint_used=int(session.hint_used),
         created_at=moment,
     )
     db.add(turn)
@@ -231,6 +259,8 @@ def answer_session(
     session.incomplete = int(result.state.incomplete)
     session.current_question = result.state.current_question
     session.current_point_idx = result.state.current_point_idx
+    session.current_hint = None
+    session.hint_used = 0
     session.last_activity_at = moment
     if result.state.status == "finished":
         session.ended_at = moment
@@ -243,6 +273,98 @@ def answer_session(
         turn=turn,
         next_question=result.next_question,
     )
+
+
+def stream_next_question(
+    db: Session,
+    user_id: str,
+    session_id: str,
+    *,
+    now: datetime | None = None,
+    port: engine.InterviewPort | None = None,
+) -> Iterator[tuple[str, object]]:
+    """为当前会话生成下一题，逐段产出 `delta`，最后产出 `done`。
+
+    已有一题时直接 `done`（续答/重试不重复出题）；生成失败时异常向上抛，题目不落库，
+    客户端重试只会重新出题，不会重复计轮。
+    """
+    moment = now or utcnow()
+    view = get_session(db, user_id, session_id, now=moment)
+    session = view.session
+    if session.status != "ongoing":
+        raise engine.SessionNotOngoing()
+    if session.current_question:
+        yield ("done", view)
+        return
+
+    state = _state(view)
+    selected_port = port or default_port()
+    pieces: list[str] = []
+    for delta in engine.ask_stream(state, port=selected_port):
+        pieces.append(delta)
+        yield ("delta", delta)
+    question = "".join(pieces).strip()
+    if not question:
+        raise engine.InterviewRuleError("面试官没有生成问题")
+    session.current_question = question
+    session.last_activity_at = moment
+    db.commit()
+    yield ("done", _view(db, session))
+
+
+def hint_session(
+    db: Session,
+    user_id: str,
+    session_id: str,
+    *,
+    now: datetime | None = None,
+    port: engine.InterviewPort | None = None,
+) -> HintView:
+    moment = now or utcnow()
+    view = get_session(db, user_id, session_id, now=moment)
+    session = view.session
+    if session.status != "ongoing":
+        raise engine.SessionNotOngoing()
+    state = _state(view)
+    selected_port = port or default_port()
+    text = engine.hint(state, port=selected_port)
+    session.current_hint = text
+    session.hint_used = 1
+    session.last_activity_at = moment
+    db.commit()
+    return HintView(
+        session=session,
+        points=view.points,
+        turns=view.turns,
+        hint=text,
+    )
+
+
+def ongoing_sessions(
+    db: Session,
+    user_id: str,
+    *,
+    now: datetime | None = None,
+) -> list[SessionView]:
+    """工作台续答入口：只给还没结束、也还没过 7 天的场次，最近动过的排前面。"""
+    moment = now or utcnow()
+    rows = list(
+        db.scalars(
+            select(InterviewSession)
+            .where(
+                InterviewSession.user_id == user_id,
+                InterviewSession.status == "ongoing",
+            )
+            .order_by(InterviewSession.last_activity_at.desc())
+        )
+    )
+    views: list[SessionView] = []
+    for row in rows:
+        # 静默超时或 7 天到期的场次先在读的时候结清，工作台不展示一个点进去就结束的入口。
+        _settle_time(db, row, moment)
+        if row.status == "ongoing":
+            views.append(_view(db, row))
+    return views
 
 
 def end_session(
@@ -261,6 +383,8 @@ def end_session(
     view.session.incomplete = int(state.incomplete)
     view.session.current_question = None
     view.session.current_point_idx = None
+    view.session.current_hint = None
+    view.session.hint_used = 0
     view.session.ended_at = moment
     view.session.last_activity_at = moment
     db.commit()
@@ -282,6 +406,8 @@ def expire_stale_sessions(db: Session, *, now: datetime | None = None) -> int:
             incomplete=1,
             current_question=None,
             current_point_idx=None,
+            current_hint=None,
+            hint_used=0,
             ended_at=moment,
         )
     )
@@ -292,7 +418,13 @@ def expire_stale_sessions(db: Session, *, now: datetime | None = None) -> int:
             InterviewSession.expires_at <= moment,
             InterviewSession.rounds_used < InterviewSession.min_rounds,
         )
-        .values(status="abandoned", current_question=None, current_point_idx=None)
+        .values(
+            status="abandoned",
+            current_question=None,
+            current_point_idx=None,
+            current_hint=None,
+            hint_used=0,
+        )
     )
     db.commit()
     return int((finished.rowcount or 0) + (abandoned.rowcount or 0))
@@ -385,7 +517,6 @@ def _state(view: SessionView) -> engine.SessionState:
             structure_score=turn.structure_score,
             evidence=tuple(turn.evidence or ()),
             insufficient=bool(turn.insufficient),
-            hint_used=bool(turn.hint_used),
         )
         for turn in view.turns
     )

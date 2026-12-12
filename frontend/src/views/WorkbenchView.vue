@@ -2,8 +2,17 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
+import { messageOf } from '@/api/errors'
+import { fetchJobs } from '@/api/jobs'
 import { fetchResumes } from '@/api/resumes'
-import type { Resume } from '@/api/types'
+import {
+  fetchOverview,
+  sessionErrorOf,
+  startSession,
+  type InterviewSession,
+  type QuotaSnapshot,
+} from '@/api/sessions'
+import type { Job, Resume } from '@/api/types'
 import SiteNav from '@/components/SiteNav.vue'
 import { useAuthStore } from '@/stores/auth'
 
@@ -11,17 +20,27 @@ const auth = useAuthStore()
 const router = useRouter()
 
 const resumes = ref<Resume[]>([])
-const resumeLimit = ref<number | null>(null)
-const resumeLoading = ref(true)
-const resumeFailed = ref(false)
+const jobs = ref<Job[]>([])
+const loading = ref(true)
+const loadFailed = ref(false)
+
+const resumeId = ref('')
+const jobId = ref('')
+const starting = ref(false)
+const startError = ref('')
+
+const ongoing = ref<InterviewSession[]>([])
+const quota = ref<QuotaSnapshot | null>(null)
 
 const now = new Date()
 const weekday = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][now.getDay()]
 const dateLabel = `${now.getFullYear()} 年 ${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${weekday}`
 
-const defaultResume = computed(
-  () => resumes.value.find((item) => item.is_default) ?? resumes.value[0] ?? null,
+const selectedResume = computed(
+  () => resumes.value.find((item) => item.id === resumeId.value) ?? null,
 )
+const selectedJob = computed(() => jobs.value.find((item) => item.id === jobId.value) ?? null)
+const canStart = computed(() => Boolean(resumeId.value && jobId.value) && !starting.value)
 
 function formatDate(iso: string): string {
   const date = new Date(iso)
@@ -31,6 +50,60 @@ function formatDate(iso: string): string {
 
 const joinedAt = computed(() => (auth.user ? formatDate(auth.user.created_at) : '—'))
 
+const quotaText = computed(() => {
+  if (!quota.value) return '正在读取额度…'
+  const reset = new Date(quota.value.resets_at)
+  const resetHint = Number.isNaN(reset.getTime())
+    ? ''
+    : ` · 明天 ${String(reset.getHours()).padStart(2, '0')}:00 重置`
+  return `今日还剩 ${quota.value.remaining} / ${quota.value.limit} 场${resetHint}`
+})
+
+function remainingDays(expiresAt: string): number {
+  const end = new Date(expiresAt).getTime()
+  if (Number.isNaN(end)) return 7
+  return Math.max(1, Math.ceil((end - Date.now()) / 86_400_000))
+}
+
+function jobLabel(job: Job): string {
+  return [job.company, job.title].filter(Boolean).join(' · ')
+}
+
+function sessionJobLabel(session: InterviewSession): string {
+  return [session.job.company, session.job.title].filter(Boolean).join(' · ')
+}
+
+async function start(): Promise<void> {
+  if (!canStart.value) return
+  starting.value = true
+  startError.value = ''
+  try {
+    const session = await startSession({
+      resume_id: resumeId.value,
+      job_id: jobId.value,
+      mode: 'resume_job',
+      strength: 'standard',
+    })
+    await router.push({ name: 'interview', params: { id: session.id } })
+  } catch (failure) {
+    const error = sessionErrorOf(failure)
+    if (error.code === 'quota_exhausted') {
+      const reset = error.resetsAt ? new Date(error.resetsAt) : null
+      const resetText =
+        reset && !Number.isNaN(reset.getTime())
+          ? `明天 ${String(reset.getHours()).padStart(2, '0')}:00 重置`
+          : '明天 00:00 重置'
+      startError.value = error.message.includes('重置')
+        ? error.message
+        : `${error.message}（${resetText}）`
+    } else {
+      startError.value = error.message || messageOf(failure)
+    }
+  } finally {
+    starting.value = false
+  }
+}
+
 async function signOut(): Promise<void> {
   await auth.logout()
   await router.replace({ name: 'login' })
@@ -38,14 +111,23 @@ async function signOut(): Promise<void> {
 
 onMounted(async () => {
   try {
-    const listing = await fetchResumes()
-    resumes.value = listing.items
-    resumeLimit.value = listing.limit
+    const [resumeListing, jobListing, overview] = await Promise.all([
+      fetchResumes(),
+      fetchJobs(),
+      fetchOverview(),
+    ])
+    resumes.value = resumeListing.items
+    jobs.value = jobListing.items
+    ongoing.value = overview.ongoing
+    quota.value = overview.quota
+    const preferred = resumes.value.find((item) => item.is_default) ?? resumes.value[0]
+    resumeId.value = preferred?.id ?? ''
+    jobId.value = jobs.value[0]?.id ?? ''
   } catch {
-    // 工作台是落点页，档案接口挂了也不该谎报「还没有档案」。
-    resumeFailed.value = true
+    // 工作台是落点页，接口挂了也不该谎报「还没有档案」。
+    loadFailed.value = true
   } finally {
-    resumeLoading.value = false
+    loading.value = false
   }
 })
 </script>
@@ -65,45 +147,21 @@ onMounted(async () => {
         <section class="paper-card">
           <p class="card-label"><span>本场档案</span><span>会话开始时冻结为只读快照</span></p>
 
-          <template v-if="defaultResume">
-            <div class="resume-doc">
-              <div class="resume-index">01 — 简历</div>
-              <div class="resume-name">
-                {{ defaultResume.name }}
-                <span v-if="defaultResume.is_default" class="badge">默认</span>
-              </div>
-              <div class="resume-meta">
-                {{ defaultResume.direction || '未标方向' }} ·
-                {{ resumes.length }} / {{ resumeLimit ?? '—' }} 份档案
-              </div>
-              <RouterLink class="text-link" to="/resumes">管理简历档案 →</RouterLink>
-            </div>
-            <button class="btn-primary" type="button" disabled>
-              <span>开始这一场</span><span>→</span>
-            </button>
-            <p class="fine workbench-fine">
-              开始面试还需要一个岗位档案，面试官会同时读简历摘要与岗位要求。
-            </p>
-          </template>
-
-          <template v-else-if="resumeLoading">
+          <template v-if="loading">
             <div class="empty-state">
               <strong>正在读取档案…</strong>
               <span>稍等一下，马上就绪。</span>
             </div>
           </template>
 
-          <template v-else-if="resumeFailed">
+          <template v-else-if="loadFailed">
             <div class="empty-state">
               <strong>暂时没读到你的档案</strong>
-              <span>可能是网络抖了一下；去档案页可以重试。</span>
+              <span>可能是网络抖了一下；刷新页面可以重试。</span>
             </div>
-            <RouterLink class="btn-primary" to="/resumes">
-              <span>打开简历档案</span><span>→</span>
-            </RouterLink>
           </template>
 
-          <template v-else>
+          <template v-else-if="resumes.length === 0">
             <div class="empty-state">
               <strong>还没有简历档案</strong>
               <span>建立第一份简历档案后，这里会显示本场要用的简历与岗位。</span>
@@ -115,9 +173,81 @@ onMounted(async () => {
               简历档案与岗位档案是开始模拟面试的前提：面试官只读这两份，不问通用八股。
             </p>
           </template>
+
+          <template v-else-if="jobs.length === 0">
+            <div class="resume-doc">
+              <div class="resume-index">01 — 简历</div>
+              <div class="resume-name">{{ selectedResume?.name ?? '未选择简历' }}</div>
+              <div class="resume-meta">还差一个岗位档案</div>
+            </div>
+            <div class="empty-state compact">
+              <strong>还没有岗位档案</strong>
+              <span>面试官需要读目标岗位的 JD 才能出针对性问题。</span>
+            </div>
+            <RouterLink class="btn-primary" to="/jobs">
+              <span>去建一个岗位</span><span>→</span>
+            </RouterLink>
+          </template>
+
+          <template v-else>
+            <div class="pickers">
+              <label class="picker">
+                <span class="field-label">简历档案</span>
+                <select v-model="resumeId">
+                  <option v-for="item in resumes" :key="item.id" :value="item.id">
+                    {{ item.name }}{{ item.is_default ? '（默认）' : '' }}
+                  </option>
+                </select>
+              </label>
+              <label class="picker">
+                <span class="field-label">岗位档案</span>
+                <select v-model="jobId">
+                  <option v-for="item in jobs" :key="item.id" :value="item.id">
+                    {{ jobLabel(item) }}
+                  </option>
+                </select>
+              </label>
+            </div>
+
+            <div class="resume-doc">
+              <div class="resume-index">01 — 本场组合</div>
+              <div class="resume-name">{{ selectedResume?.name }}</div>
+              <div class="resume-meta">
+                {{ selectedJob ? jobLabel(selectedJob) : '未选择岗位' }} ·
+                {{ selectedResume?.direction || '未标方向' }}
+              </div>
+              <p class="snapshot-note">
+                开场后简历与岗位会冻结成快照；之后改档案不影响这一场。
+              </p>
+            </div>
+
+            <button class="btn-primary" type="button" :disabled="!canStart" @click="start">
+              <span>{{ starting ? '正在开场…' : '开始这一场' }}</span><span>→</span>
+            </button>
+            <p v-if="startError" class="form-error start-error">{{ startError }}</p>
+            <p class="fine workbench-fine">{{ quotaText }}</p>
+          </template>
         </section>
 
         <aside class="workbench-side">
+          <section class="note-card">
+            <p class="note-head">
+              <span>未完成的场次</span><span>{{ ongoing.length }} 场</span>
+            </p>
+            <ul v-if="ongoing.length" class="ongoing-list">
+              <li v-for="item in ongoing" :key="item.id">
+                <RouterLink class="ongoing-link" :to="{ name: 'interview', params: { id: item.id } }">
+                  <span class="ongoing-title">继续第 {{ item.rounds_used + 1 }} 轮</span>
+                  <span class="ongoing-meta">
+                    {{ sessionJobLabel(item) }} · 已答 {{ item.rounds_used }} / {{ item.round_budget }}
+                  </span>
+                  <span class="ongoing-meta">还剩 {{ remainingDays(item.expires_at) }} 天 · 不重复扣额度</span>
+                </RouterLink>
+              </li>
+            </ul>
+            <p v-else class="fine ongoing-empty">没有挂起的场次。中断面试后，这里会出现「继续第 N 轮」。</p>
+          </section>
+
           <section class="note-card">
             <p class="note-head"><span>这一场怎么练</span><span>3 步</span></p>
             <ol class="steps">
@@ -183,8 +313,35 @@ onMounted(async () => {
   margin-top: 12px;
 }
 
+.pickers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  padding: 20px 0 4px;
+}
+
+.picker {
+  display: block;
+}
+
+.picker select {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 0;
+  background: #fffefb;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.picker select:focus {
+  outline: none;
+  border-color: var(--ink);
+}
+
 .resume-doc {
-  padding: 26px 0 22px;
+  padding: 22px 0 22px;
 }
 
 .resume-index {
@@ -206,12 +363,59 @@ onMounted(async () => {
   font-size: 12.5px;
 }
 
-.text-link {
-  display: inline-block;
-  margin-top: 14px;
-  color: var(--accent);
-  font-size: 12.5px;
+.snapshot-note {
+  margin: 12px 0 0;
+  color: var(--faint);
+  font-size: 11.5px;
+}
+
+.start-error {
+  margin-top: 10px;
+}
+
+.empty-state.compact {
+  padding: 18px 0 20px;
+}
+
+.ongoing-list {
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ongoing-list li {
+  border-bottom: 1px solid var(--rule);
+}
+
+.ongoing-list li:last-child {
+  border-bottom: 0;
+}
+
+.ongoing-link {
+  display: block;
+  padding: 11px 0;
   text-decoration: none;
+}
+
+.ongoing-link:hover .ongoing-title {
+  color: var(--accent);
+}
+
+.ongoing-title {
+  display: block;
+  font-family: var(--serif);
+  font-size: 15px;
+}
+
+.ongoing-meta {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.ongoing-empty {
+  padding-top: 14px;
 }
 
 .steps {
@@ -296,6 +500,10 @@ a.btn-primary {
   .workbench-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 24px;
+  }
+
+  .pickers {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .workbench-footer {

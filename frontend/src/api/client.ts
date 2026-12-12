@@ -52,6 +52,11 @@ async function refreshSession(): Promise<boolean> {
   return run()
 }
 
+/** 流式请求不能走 axios 拦截器；401 时由调用方显式换一次令牌再重试。 */
+export async function refreshAccessToken(): Promise<boolean> {
+  return refreshSession()
+}
+
 const AUTH_PATHS_WITHOUT_RETRY = ['/auth/code', '/auth/verify', '/auth/refresh', '/auth/logout']
 
 api.interceptors.response.use(

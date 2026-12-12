@@ -64,6 +64,8 @@ class InterviewSession(Base):
     )
     current_question: Mapped[str | None] = mapped_column(Text, nullable=True)
     current_point_idx: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    current_hint: Mapped[str | None] = mapped_column(Text, nullable=True)
+    hint_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     incomplete: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     started_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=utcnow, server_default=_ROW_CREATED_AT
@@ -107,7 +109,8 @@ class Turn(Base):
     __tablename__ = "turns"
     __table_args__ = (
         CheckConstraint(
-            "quality IS NULL OR quality IN ('answered','too_short','unknown','off_topic')",
+            "quality IS NULL OR quality IN "
+            "('answered','too_short','unknown','off_topic','skipped')",
             name="ck_turn_quality",
         ),
         CheckConstraint(

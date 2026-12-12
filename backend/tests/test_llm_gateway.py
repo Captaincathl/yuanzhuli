@@ -103,3 +103,37 @@ def test_only_the_gateway_can_reach_the_provider_sdk_or_read_the_key() -> None:
             offenders.append(f"{path.name}: reads llm_api_key")
 
     assert offenders == []
+
+
+def test_stream_masks_outbound_and_restores_placeholders_across_chunks(monkeypatch) -> None:
+    fake = FakeChatTransport(reply="[姓名_1] 在 [公司_1] 做了什么？")
+    monkeypatch.setattr(llm, "_transport", fake)
+
+    chunks = list(llm.stream(purpose="question", messages=_messages()))
+
+    assert "".join(chunks) == "张三 在 北京字节跳动科技有限公司 做了什么？"
+    sent = fake.calls[0]["messages"][1]["content"]
+    assert "张三" not in sent
+    assert "[姓名_1]" in sent
+
+
+def test_streaming_transport_is_used_and_failures_are_shared_unavailable(monkeypatch) -> None:
+    class StreamingTransport:
+        def chat(self, **kwargs):
+            raise AssertionError("should stream")
+
+        def stream_chat(self, **kwargs):
+            yield "第一段"
+            yield "第二段"
+
+    monkeypatch.setattr(llm, "_transport", StreamingTransport())
+    assert "".join(llm.stream(purpose="question", messages=_messages())) == "第一段第二段"
+
+    class BrokenTransport(StreamingTransport):
+        def stream_chat(self, **kwargs):
+            yield "第一段"
+            raise TimeoutError("upstream timed out")
+
+    monkeypatch.setattr(llm, "_transport", BrokenTransport())
+    with pytest.raises(LLMUnavailable):
+        list(llm.stream(purpose="question", messages=_messages()))

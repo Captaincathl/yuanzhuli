@@ -132,3 +132,48 @@ def test_unusable_json_becomes_retryable_unavailable(monkeypatch) -> None:
             job={},
             rubric=_rubric(),
         )
+
+
+def _state(point: engine.PointState) -> engine.SessionState:
+    return engine.SessionState(
+        mode="resume_job",
+        strength="standard",
+        round_budget=12,
+        min_rounds=8,
+        rounds_used=0,
+        status="ongoing",
+        points=(point,),
+        turns=(),
+        current_point_idx=0,
+        current_question="讲讲你的订单系统。",
+    )
+
+
+def test_ask_stream_yields_the_same_question_in_pieces(monkeypatch) -> None:
+    monkeypatch.setattr(
+        llm,
+        "_transport",
+        FakeChatTransport(reply="先讲讲你在订单系统里做的取舍？"),
+    )
+    point = _point()
+
+    # 走引擎的 cursor，确保传给端口的是考核点对象而不是下标。
+    chunks = list(engine.ask_stream(_state(point), port=InterviewLLMPort()))
+
+    assert "".join(chunks) == "先讲讲你在订单系统里做的取舍？"
+    assert len(chunks) > 1
+
+
+def test_hint_prompt_asks_for_direction_and_returns_the_model_line(monkeypatch) -> None:
+    fake = FakeChatTransport(reply="可以从取舍和可观测性两个方向展开。")
+    monkeypatch.setattr(llm, "_transport", fake)
+
+    text = InterviewLLMPort().hint(
+        point=_point(),
+        question="讲讲 [姓名_1] 在订单系统里的取舍。",
+        layer=1,
+    )
+
+    assert text == "可以从取舍和可观测性两个方向展开。"
+    system = fake.calls[0]["messages"][0]["content"]
+    assert "不要" in system and "答案" in system

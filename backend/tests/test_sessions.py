@@ -161,6 +161,7 @@ def test_too_short_answer_does_not_increase_rounds_or_layer(db) -> None:
     view = sessions.create_session(
         db, user.id, job_id=job.id, resume_id=resume.id, now=NOW, port=port
     )
+    question = view.session.current_question
 
     result = sessions.answer_session(
         db, user.id, view.session.id, "不知道", now=NOW, port=port
@@ -169,7 +170,9 @@ def test_too_short_answer_does_not_increase_rounds_or_layer(db) -> None:
     assert result.turn.quality == "too_short"
     assert result.session.rounds_used == 0
     assert result.points[0].layers_used == 0
-    assert result.session.current_point_idx == 1
+    # 原地提示：不换考核点、也不换题。
+    assert result.session.current_point_idx == 0
+    assert result.session.current_question == question
     assert port.eval_calls == []
 
 

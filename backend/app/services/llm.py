@@ -17,7 +17,7 @@ import hashlib
 import json
 import logging
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Protocol
@@ -73,6 +73,15 @@ class ChatTransport(Protocol):
         json_mode: bool,
     ) -> tuple[str, int, int]: ...
 
+    def stream_chat(
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, str]],
+        temperature: float,
+        timeout: float,
+    ) -> Iterator[str]: ...
+
 
 # 进程内单一出口。测试通过 monkeypatch 换成确定性假适配器，不需要网络。
 _transport: ChatTransport | None = None
@@ -90,14 +99,7 @@ def complete(
     if not messages:
         raise ValueError("messages 不能为空")
 
-    prepared = [dict(message) for message in messages]
-    user_indexes = [i for i, message in enumerate(prepared) if message.get("role") != "system"]
-    masked_contents, mapping = masking.mask_texts(
-        [prepared[i].get("content", "") for i in user_indexes],
-        mask_companies=mask_companies,
-    )
-    for index, content in zip(user_indexes, masked_contents, strict=True):
-        prepared[index]["content"] = content
+    prepared, mapping = _prepare(messages, mask_companies=mask_companies)
 
     transport = _transport if _transport is not None else OpenAICompatibleTransport()
     started = time.monotonic()
@@ -139,6 +141,122 @@ def complete(
     )
 
 
+def stream(
+    *,
+    purpose: str,
+    messages: Sequence[Mapping[str, str]],
+    temperature: float = 0.5,
+    mask_companies: bool = True,
+    user_id: str | None = None,
+) -> Iterator[str]:
+    """流式出口：与 `complete()` 共用脱敏与回填，逐段吐出回填后的文本。
+
+    占位符可能被切成两段到达，所以回填前先把末尾可能不完整的 `[...` 留在缓冲里。
+    """
+    if not messages:
+        raise ValueError("messages 不能为空")
+
+    prepared, mapping = _prepare(messages, mask_companies=mask_companies)
+    transport = _transport if _transport is not None else OpenAICompatibleTransport()
+    started = time.monotonic()
+    restorer = _StreamRestorer(mapping)
+
+    def deltas() -> Iterator[str]:
+        streamer = getattr(transport, "stream_chat", None)
+        if streamer is not None:
+            yield from streamer(
+                model=settings.llm_model,
+                messages=prepared,
+                temperature=temperature,
+                timeout=settings.llm_timeout_seconds,
+            )
+            return
+        raw, _, _ = transport.chat(
+            model=settings.llm_model,
+            messages=prepared,
+            temperature=temperature,
+            timeout=settings.llm_timeout_seconds,
+            json_mode=False,
+        )
+        yield from _chunks(raw)
+
+    try:
+        for delta in deltas():
+            restored = restorer.feed(delta)
+            if restored:
+                yield restored
+        tail = restorer.flush()
+        if tail:
+            yield tail
+    except LLMUnavailable:
+        raise
+    except Exception as exc:
+        logger.warning("llm stream failed purpose=%s error=%s", purpose, type(exc).__name__)
+        raise LLMUnavailable() from exc
+    finally:
+        usage = getattr(transport, "last_usage", None)
+        prompt_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
+        completion_tokens = int(getattr(usage, "completion_tokens", 0) or 0)
+        logger.info(
+            "llm stream purpose=%s model=%s prompt_hash=%s prompt_tokens=%d "
+            "completion_tokens=%d latency_ms=%d user=%s",
+            purpose,
+            settings.llm_model,
+            _digest(prepared),
+            prompt_tokens,
+            completion_tokens,
+            int((time.monotonic() - started) * 1000),
+            user_id or "-",
+        )
+
+
+def _prepare(
+    messages: Sequence[Mapping[str, str]], *, mask_companies: bool
+) -> tuple[list[dict[str, str]], dict[str, str]]:
+    prepared = [dict(message) for message in messages]
+    user_indexes = [i for i, message in enumerate(prepared) if message.get("role") != "system"]
+    masked_contents, mapping = masking.mask_texts(
+        [prepared[i].get("content", "") for i in user_indexes],
+        mask_companies=mask_companies,
+    )
+    for index, content in zip(user_indexes, masked_contents, strict=True):
+        prepared[index]["content"] = content
+    return prepared, mapping
+
+
+class _StreamRestorer:
+    """把逐段到达的模型文本回填成真实值，跨段的占位符先扣在缓冲里。"""
+
+    def __init__(self, mapping: dict[str, str]) -> None:
+        self._mapping = mapping
+        self._buffer = ""
+
+    def feed(self, delta: str) -> str:
+        if not self._mapping:
+            return delta
+        self._buffer += delta
+        cut = len(self._buffer)
+        opened = self._buffer.rfind("[")
+        if opened != -1 and "]" not in self._buffer[opened:]:
+            cut = opened
+        restored = masking.restore_text(self._buffer[:cut], self._mapping)
+        self._buffer = self._buffer[cut:]
+        return restored
+
+    def flush(self) -> str:
+        if not self._mapping:
+            rest, self._buffer = self._buffer, ""
+            return rest
+        restored = masking.restore_text(self._buffer, self._mapping)
+        self._buffer = ""
+        return restored
+
+
+def _chunks(text: str, size: int = 6) -> Iterator[str]:
+    for start in range(0, len(text), size):
+        yield text[start : start + size]
+
+
 class OpenAICompatibleTransport:
     """OpenAI 兼容协议适配器（DeepSeek / 通义 / 豆包换 base_url 与 model 即可）。"""
 
@@ -173,6 +291,37 @@ class OpenAICompatibleTransport:
             int(usage.prompt_tokens) if usage and usage.prompt_tokens else 0,
             int(usage.completion_tokens) if usage and usage.completion_tokens else 0,
         )
+
+    def stream_chat(
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, str]],
+        temperature: float,
+        timeout: float,
+    ) -> Iterator[str]:
+        if not settings.llm_api_key:
+            raise LLMUnavailable("模型服务未配置，可以先手动填写")
+
+        self.last_usage: object | None = None
+        client = _client(settings.llm_api_key, settings.llm_base_url, timeout)
+        stream = client.chat.completions.create(
+            model=model,
+            messages=messages,
+            temperature=temperature,
+            timeout=timeout,
+            stream=True,
+            stream_options={"include_usage": True},
+        )
+        for chunk in stream:
+            usage = getattr(chunk, "usage", None)
+            if usage is not None:
+                self.last_usage = usage
+            if not chunk.choices:
+                continue
+            content = chunk.choices[0].delta.content
+            if content:
+                yield content
 
 
 @lru_cache(maxsize=4)
