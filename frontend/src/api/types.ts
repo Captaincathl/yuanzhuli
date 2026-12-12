@@ -159,3 +159,41 @@ export interface JdDraft {
   error: string | null
 }
 
+export interface SettingsAccount {
+  id: string
+  email: string
+  plan: string
+  created_at: string
+  email_verified_at: string | null
+}
+
+export interface SettingsQuota {
+  limit: number
+  remaining: number
+  /** 带时区的 ISO 时间（上海本地次日 00:00） */
+  resets_at: string
+}
+
+export interface SettingsPreferences {
+  mask_company_names: boolean
+}
+
+export interface AppSettings {
+  account: SettingsAccount
+  quota: SettingsQuota
+  preferences: SettingsPreferences
+}
+
+export interface PreviewMessage {
+  role: string
+  content: string
+}
+
+export interface OutboundPreview {
+  purpose: string
+  model: string
+  messages: PreviewMessage[]
+  placeholders: string[]
+  note: string
+}
+

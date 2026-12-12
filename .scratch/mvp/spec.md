@@ -139,17 +139,18 @@
 - 姓名 → `[姓名_1]`；公司/学校 → `[公司_1]` / `[学校_1]`；手机、邮箱、身份证、银行卡 → 整体替换；项目名与技术栈默认保留。
 - 映射表只在单次请求内存活，不落库、不写文件。
 - 所有模型调用必须经过模型网关，业务代码不得直接引用供应商 SDK。
-- 设置页提供「查看我将发送给模型的内容」，展示脱敏后的真实请求体。
+- 设置页提供「查看我将发送给模型的内容」，展示脱敏后的真实请求体；公司名脱敏默认打开，可在设置页关闭（关闭后解析、出题、评分与预览一起改为发送原文）。
 
 ### 数据
 
-18 张表以 `docs/DOMAIN-MODEL.md` 为准，不在本规格重复。关键点：会话存简历快照与岗位快照（与档案无外键）；`turns` 与 `questions` 无外键；`assessment_points` 记 `layers_used` 与 `evidence_state`。
+表结构以 `docs/DOMAIN-MODEL.md` 为准，不在本规格重复。关键点：会话存简历快照与岗位快照（与档案无外键）；`turns` 与 `questions` 无外键；`assessment_points` 记 `layers_used` 与 `evidence_state`。
 
 ### API 契约（要点）
 
 - `POST /api/auth/code`、`POST /api/auth/verify`、`POST /api/auth/refresh`、`POST /api/auth/logout`
 - `GET/POST/PATCH/DELETE /api/resumes`、`POST /api/resumes/parse`
 - `GET/POST/PATCH/DELETE /api/jobs`、`POST /api/jobs/parse`
+- `GET/PATCH /api/settings`（额度 + 偏好）、`GET /api/settings/outbound-preview`、`GET /api/settings/export`、`DELETE /api/settings/account`
 - `POST /api/sessions`（选档案并扣额度）、`GET /api/sessions/{id}`、`POST /api/sessions/{id}/answer`、`POST /api/sessions/{id}/end`
 - `GET /api/sessions/{id}/report`、`POST /api/sessions/{id}/report/plan`
 - `GET /api/practice/questions`、`POST /api/practice/records`、`GET /api/practice/plan`
@@ -167,6 +168,7 @@
 - 工作台：品牌导航 + 本场档案（简历 × 岗位）+ 开始 CTA + 额度行；侧栏放「上次复盘」与「未完成会话续答」；底部三格统计（简历 2/3、岗位 3/10、今日刷题 1/3）。
 - 面试间：顶栏（离开 / 第 N 轮 共 12 轮 / 结束）+ 进度条；题面 + 大输入框 + 提示 / 跳过 / 提交；侧栏四个考核点带层数进度条与「7 天保留、不重复扣额度」「原文不外发」两条说明。
 - 复盘：三维区块（分数 + 结论 + 原话引用）+ 考核点覆盖 + 信息不足 + 3 条改进动作 + 逐题点评折叠 + 三个动作按钮。
+- 设置：账号与今日额度（剩余场次 + 重置时间）+ 公司名脱敏开关 + 「查看我将发送给模型的内容」+ 导出全部数据 + 删除账号（输入邮箱二次确认）。
 - 组件沿用 Element Plus 的表单与弹窗；版式与排版用 B 的自定义样式，不套后台模板。
 - 维度键统一为 `project_depth` / `technical` / `communication`（原型里的 `project` 是短别名，实现时以本规格为准）。
 

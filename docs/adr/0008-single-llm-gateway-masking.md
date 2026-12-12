@@ -35,3 +35,5 @@ system prompt 是代码资产，不含用户数据；对它做实体替换反而
 - `services/masking.py`、`services/llm.py`、`services/resume_content.py`、`services/resume_parse.py` 是后续所有模型功能的共同底座；04 的 JD 解析（`services/job_parse.py`）已经复用同一网关，06 的面试引擎也走这里。
 - `docs/DOMAIN-MODEL.md` 的 I16/I17 与 §7、`GLOSSARY.md` 的占位符/脱敏映射词条同步更新。
 - 09 的设置页开关（公司名是否脱敏、查看将发送内容）直接复用 `complete(mask_companies=...)` 与 `Reply.masked_messages`。
+
+> 2026-12-12 更新（ADR-0009）：09 实现时把「查看将发送内容」改为 `llm.preview()`——与 `complete()` 共用同一条脱敏路径，但不调用模型。本条愿景不变，具体接口以 ADR-0009 为准；`Reply.masked_messages` 仍是真实调用后的出站记录。

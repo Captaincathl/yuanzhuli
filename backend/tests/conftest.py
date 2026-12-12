@@ -46,6 +46,7 @@ _CLEANED_TABLES = (
     "refresh_tokens",
     "login_codes",
     "identities",
+    "deleted_accounts",
     "users",
 )
 

@@ -15,7 +15,9 @@ const email = ref('')
 const code = ref('')
 const busy = ref(false)
 const error = ref('')
-const notice = ref('')
+const notice = ref(
+  route.query.deleted === '1' ? '账号已删除，这台设备也已登出。感谢你认真对待自己的数据。' : '',
+)
 const debugCode = ref('')
 const cooldown = ref(0)
 
@@ -125,6 +127,7 @@ onBeforeUnmount(stopCooldown)
       <section class="auth-card paper-card" aria-live="polite">
         <template v-if="step === 'email'">
           <p class="card-label"><span>第一步</span><span>01 / 02</span></p>
+          <p v-if="notice" class="auth-notice">{{ notice }}</p>
           <label class="field-label" for="login-email">邮箱</label>
           <el-input
             id="login-email"
@@ -152,7 +155,7 @@ onBeforeUnmount(stopCooldown)
 
         <template v-else>
           <p class="card-label"><span>第二步</span><span>02 / 02</span></p>
-          <p class="auth-notice">{{ notice }}</p>
+          <p v-if="notice" class="auth-notice">{{ notice }}</p>
           <label class="field-label" for="login-code">6 位验证码</label>
           <el-input
             id="login-code"

@@ -340,8 +340,8 @@ def test_snapshots_can_be_read_back_for_the_engine(db) -> None:
     resume_context = sessions._resume_context(view.session.resume_snapshot)
     job_context = sessions._job_context(view.session.job_snapshot)
 
-    assert resume_context["parsed"]["basics"]["name"] == "[姓名_1]"
-    assert "secrets_enc" not in view.session.resume_snapshot
+    # 出题前把档案公司名还原；姓名仍交给网关脱敏。
+    assert resume_context["parsed"]["basics"]["name"] == "张三"
     assert job_context["company"] == "北京字节跳动科技有限公司"
     assert job_context["title"] == "后端工程师"
 

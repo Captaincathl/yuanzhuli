@@ -48,7 +48,7 @@ class JdDraft:
     error: str | None
 
 
-def parse_jd_text(user_id: str, text: str) -> JdDraft:
+def parse_jd_text(user_id: str, text: str, *, mask_companies: bool = True) -> JdDraft:
     cleaned = (text or "").strip()
     if not cleaned:
         raise JobInvalid("先粘贴一段 JD 文本")
@@ -64,10 +64,11 @@ def parse_jd_text(user_id: str, text: str) -> JdDraft:
             ],
             json_mode=True,
             temperature=0.1,
+            mask_companies=mask_companies,
             user_id=user_id,
         )
     except llm.LLMUnavailable as exc:
-        masked = masking.mask_text(cleaned)
+        masked = masking.mask_text(cleaned, mask_companies=mask_companies)
         return _blank(masked.text, exc.message)
 
     masked_text = reply.masked_input or cleaned

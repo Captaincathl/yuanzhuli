@@ -42,6 +42,10 @@ _CLOSING_SYSTEM = """你在给面试的收尾轮评表达结构，不评技术�
 
 
 class InterviewLLMPort:
+    def __init__(self, *, mask_companies: bool = True) -> None:
+        # 用户关掉「隐藏公司名」后，出题与评分请求也要跟着改，不能只改设置页的预览。
+        self._mask_companies = mask_companies
+
     def plan(
         self,
         *,
@@ -51,21 +55,14 @@ class InterviewLLMPort:
         job: dict[str, object],
         rubric: Rubric,
     ) -> tuple[engine.PointPlan, ...]:
-        payload = _context_text(resume, job)
         reply = llm.complete(
             purpose="question",
-            messages=[
-                {"role": "system", "content": _PLAN_SYSTEM},
-                {
-                    "role": "user",
-                    "content": (
-                        f"模式：{mode}；强度：{strength}\n"
-                        f"维度说明：{_dimension_text(rubric)}\n\n{payload}"
-                    ),
-                },
-            ],
+            messages=plan_messages(
+                mode=mode, strength=strength, resume=resume, job=job, rubric=rubric
+            ),
             json_mode=True,
             temperature=0.3,
+            mask_companies=self._mask_companies,
         )
         data = _load(reply.text)
         points = data.get("points")
@@ -121,6 +118,7 @@ class InterviewLLMPort:
                 },
             ],
             temperature=0.5,
+            mask_companies=self._mask_companies,
         )
         return reply.text.strip()
 
@@ -160,6 +158,7 @@ class InterviewLLMPort:
             ],
             json_mode=True,
             temperature=0.1,
+            mask_companies=self._mask_companies,
         )
         data = _load(reply.text)
         evidence = data.get("evidence")
@@ -200,6 +199,7 @@ class InterviewLLMPort:
             ],
             json_mode=True,
             temperature=0.1,
+            mask_companies=self._mask_companies,
         )
         data = _load(reply.text)
         evidence = data.get("evidence")
@@ -208,6 +208,27 @@ class InterviewLLMPort:
             structure_score=_score(data.get("structure_score")),
             evidence=tuple(str(item) for item in evidence) if isinstance(evidence, list) else (),
         )
+
+
+def plan_messages(
+    *,
+    mode: str,
+    strength: str,
+    resume: dict[str, object] | None,
+    job: dict[str, object],
+    rubric: Rubric,
+) -> list[dict[str, str]]:
+    """出题请求的真实消息形状：生产出题与设置页预览共用，避免两套 prompt 漂移。"""
+    return [
+        {"role": "system", "content": _PLAN_SYSTEM},
+        {
+            "role": "user",
+            "content": (
+                f"模式：{mode}；强度：{strength}\n"
+                f"维度说明：{_dimension_text(rubric)}\n\n{_context_text(resume, job)}"
+            ),
+        },
+    ]
 
 
 def _load(text: str) -> dict[str, Any]:

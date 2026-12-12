@@ -144,6 +144,7 @@ onMounted(async () => {
             <button class="btn-primary sign-out" type="button" @click="signOut">
               <span>在这台设备登出</span><span>↩</span>
             </button>
+            <RouterLink class="text-link settings-link" to="/settings">设置与隐私 →</RouterLink>
             <p class="fine">登出只让这台设备立刻失效，其他设备上的会话仍然有效。</p>
           </section>
         </aside>
@@ -272,6 +273,14 @@ onMounted(async () => {
 .sign-out {
   background: transparent;
   color: var(--ink);
+}
+
+.settings-link {
+  display: inline-block;
+  margin: 12px 0 8px;
+  color: var(--accent);
+  font-size: 12.5px;
+  text-decoration: none;
 }
 
 a.btn-primary {
