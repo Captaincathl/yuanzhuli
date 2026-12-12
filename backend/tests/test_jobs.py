@@ -126,13 +126,26 @@ def test_company_mentions_inside_jd_parsed_do_not_land_in_cleartext(db) -> None:
         user,
         jd_parsed={
             "responsibilities": ["在北京字节跳动科技有限公司负责交易链路"],
-            "requirements": [],
+            "requirements": ["在字节跳动做过高并发系统"],
             "keywords": ["Go"],
         },
     )
 
     assert "字节跳动" not in str(jd_parsed_of(row))
     assert "[公司]" in jd_parsed_of(row)["responsibilities"][0]
+    assert "[公司]" in jd_parsed_of(row)["requirements"][0]
+
+
+def test_missing_master_key_is_not_silently_swallowed(db, monkeypatch) -> None:
+    from app.config import settings
+    from app.security import crypto
+
+    user = _make_user(db)
+    row = _job(db, user)
+    monkeypatch.setattr(settings, "master_key", "")
+
+    with pytest.raises(crypto.CryptoConfigError):
+        company_of(row)
 
 
 def test_keywords_are_deduped_and_bounded(db) -> None:

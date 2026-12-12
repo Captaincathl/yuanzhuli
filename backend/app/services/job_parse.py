@@ -31,8 +31,8 @@ _SYSTEM_PROMPT = """你是招聘 JD 结构化解析器。用户会给你一段�
 3. 不编造 JD 里没有的信息；缺失字段用空字符串或空数组。
 4. 输出结构必须严格如下：
 {"company":"","title":"","responsibilities":[],"requirements":[],"keywords":[]}
-5. responsibilities / requirements 每条一句话，最多各 10 条；
-   keywords 只放技术或能力名词，最多 10 个。
+5. responsibilities / requirements 每条一句话，最多各 20 条；
+   keywords 只放技术或能力名词，最多 20 个。
 6. 公司名只放在 company 字段，不要在职责/要求里重复公司名。"""
 
 

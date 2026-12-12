@@ -115,6 +115,25 @@ async function save(): Promise<void> {
     error.value = '公司和岗位名都要填'
     return
   }
+  const responsibilities = splitLines(form.responsibilitiesText)
+  const requirements = splitLines(form.requirementsText)
+  const keywords = splitList(form.keywordsText)
+  if (responsibilities.length > 20 || requirements.length > 20) {
+    error.value = '职责和要求最多各 20 条'
+    return
+  }
+  if ([...responsibilities, ...requirements].some((item) => item.length > 300)) {
+    error.value = '每条职责或要求最多 300 字'
+    return
+  }
+  if (keywords.length > 20) {
+    error.value = '关键词最多 20 个'
+    return
+  }
+  if (keywords.some((item) => item.length > 30)) {
+    error.value = '每个关键词最多 30 字'
+    return
+  }
   saving.value = true
   error.value = ''
   try {
@@ -124,9 +143,9 @@ async function save(): Promise<void> {
       status: form.status,
       jd_text: form.jdText.trim() || null,
       jd_parsed: {
-        responsibilities: splitLines(form.responsibilitiesText),
-        requirements: splitLines(form.requirementsText),
-        keywords: splitList(form.keywordsText),
+        responsibilities,
+        requirements,
+        keywords,
       },
     }
     if (props.job) {
@@ -188,7 +207,7 @@ async function save(): Promise<void> {
 
       <div class="parse-row">
         <p class="fine">
-          公司名默认以 [公司_1] 发送；JD 原文加密保存在本机，不整段外发。
+          公司名默认以 [公司_1] 发送；JD 原文加密保存在本机，解析时发送的是脱敏后的文本。
         </p>
         <button class="btn-primary parse-button" type="button" :disabled="parsing" @click="runParse">
           <span>{{ parsing ? '解析中…' : '解析 JD 为草稿' }}</span><span>→</span>
@@ -221,7 +240,7 @@ async function save(): Promise<void> {
             class="paper-input"
             type="textarea"
             :rows="4"
-            maxlength="2000"
+            maxlength="6000"
           />
         </label>
         <label>
@@ -231,7 +250,7 @@ async function save(): Promise<void> {
             class="paper-input"
             type="textarea"
             :rows="4"
-            maxlength="2000"
+            maxlength="6000"
           />
         </label>
       </div>

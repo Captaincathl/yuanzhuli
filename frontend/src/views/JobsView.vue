@@ -131,7 +131,7 @@ onBeforeUnmount(() => {
       <div class="jobs-head">
         <div>
           <p class="eyebrow">岗位档案 / JOB ARCHIVES</p>
-          <h1 class="display-title">十个目标，<em>排队去面。</em></h1>
+          <h1 class="display-title">目标岗位，<em>排队去面。</em></h1>
           <p class="lead">
             每个岗位存下公司、JD、关键词和投递状态；发起面试时，面试官只读这一份的要求。
           </p>
@@ -208,7 +208,7 @@ onBeforeUnmount(() => {
       </div>
 
       <p class="fine page-fine">
-        公司名与 JD 原文加密保存；发给模型前公司名替换为 [公司_1]，JD 原文不整段外发。
+        公司名与 JD 原文加密保存；解析时先把手机/邮箱/薪资/公司名替换成占位符，再发送脱敏后的文本。
       </p>
     </main>
 

@@ -260,11 +260,67 @@ def _as_parsed(payload: Any) -> dict[str, Any]:
 
 
 def _scrub_company(parsed: dict[str, Any], company: str) -> dict[str, Any]:
-    if not company:
+    variants = _company_variants(company)
+    if not variants:
         return parsed
     for key in ("responsibilities", "requirements", "keywords"):
-        parsed[key] = [item.replace(company, _COMPANY_SCRUBBED) for item in parsed.get(key, [])]
+        scrubbed: list[str] = []
+        for item in parsed.get(key, []):
+            for variant in variants:
+                item = item.replace(variant, _COMPANY_SCRUBBED)
+            scrubbed.append(item)
+        parsed[key] = scrubbed
     return parsed
+
+
+_CITY_PREFIXES = (
+    "北京",
+    "上海",
+    "深圳",
+    "杭州",
+    "广州",
+    "成都",
+    "南京",
+    "武汉",
+    "西安",
+    "苏州",
+    "厦门",
+    "长沙",
+    "重庆",
+    "天津",
+)
+_COMPANY_SUFFIXES = (
+    "股份有限公司",
+    "有限责任公司",
+    "集团有限公司",
+    "有限公司",
+    "集团",
+    "科技",
+    "网络",
+    "信息技术",
+    "公司",
+)
+
+
+def _company_variants(company: str) -> list[str]:
+    """公司名可能被模型写短：把城市前缀、公司后缀剥掉，连同全名一起替换。"""
+    if not company:
+        return []
+    variants: set[str] = {company}
+    core = company
+    for prefix in _CITY_PREFIXES:
+        if core.startswith(prefix) and len(core) - len(prefix) >= 2:
+            core = core[len(prefix) :]
+            variants.add(core)
+            break
+    for suffix in _COMPANY_SUFFIXES:
+        if core.endswith(suffix) and len(core) - len(suffix) >= 2:
+            core = core[: -len(suffix)]
+            variants.add(core)
+    for suffix in _COMPANY_SUFFIXES:
+        if company.endswith(suffix) and len(company) - len(suffix) >= 2:
+            variants.add(company[: -len(suffix)])
+    return sorted((item for item in variants if len(item) >= 2), key=len, reverse=True)
 
 
 def _decrypt(blob: bytes | None, label: str) -> str | None:
@@ -272,7 +328,8 @@ def _decrypt(blob: bytes | None, label: str) -> str | None:
         return None
     try:
         return crypto.decrypt_text(blob)
-    except (crypto.DecryptionError, crypto.CryptoConfigError) as exc:
+    except crypto.DecryptionError as exc:
+        # 密钥换了或密文坏了：读出来只能是空值；主密钥缺失仍按 503 暴露，不静默降级。
         logger.warning("%s 无法解密，按空值返回: %s", label, type(exc).__name__)
         return None
 
