@@ -92,8 +92,8 @@ stateDiagram-v2
 | **I15** | `rubric_anchors` 不可改、不可删（版本发布后），要改口径就新增版本 | 应用层只允许 INSERT |
 | **I16** | `resume_profiles.parsed` 只存占位符，姓名/手机/邮箱/公司名/学校等真实值只能出现在 `secrets_enc` 的 AES-256-GCM 密文里；主密钥缺失时拒绝写入，不降级为明文 | `app/services/resume_content.py` + `app/security/crypto.py` |
 | **I17** | 岗位档案的公司名与 JD 原文落库前必须加密；`jd_parsed` 里不得出现公司名明文（正文提到公司名时替换为 `[公司]`） | `app/services/jobs.py` + `app/security/crypto.py` |
-| **I18** | 回答少于 10 字不计轮、不记「信息不足」，直接换下一个考核点；收尾轮不评维度分 | `app/services/interview_engine.py` |
 | **I18** | 同一时刻只有一个 `active` 评分版本；老版本转 `retired`，锚点不动 | 部分唯一索引 `WHERE status = 'active'` |
+| **I19** | 回答少于 10 字不计轮、不记「信息不足」，直接换下一个考核点；收尾轮不评维度分但评表达结构 | `app/services/interview_engine.py` |
 
 ## 5. 枚举
 

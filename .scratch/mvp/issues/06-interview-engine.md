@@ -41,10 +41,20 @@
 
 **验证**
 
-- `cd backend && python -m pytest` → **205 passed**（05 的评分锚点测试 + 本票新增引擎 14、额度 3、会话编排 12、模型端口 4、HTTP 9、迁移列 1）。
+- `cd backend && python -m pytest` → **208 passed**（05 的评分锚点测试 + 本票新增引擎 15、额度 3、会话编排 14、模型端口 4、HTTP 9、迁移列 1）。
 - `python -m ruff check app tests` 通过。
 - 本票无前端改动（面试间界面是 07）；前端 `vue-tsc` 与 `vite build` 未受后端改动影响。
 - 迁移 `0008` 已加入迁移链，`upgrade head` 可重复。
+
+**评审修正**
+
+- 7 天过期不再一律转「已放弃」：已达下限的收尾为 `finished + incomplete=1`，未达下限才 `abandoned`；`get_session` 与 `expire_stale_sessions` 两条路径都按轮数分流，并各补用例。
+- 「信息不足 + 分数」同时出现时，分数一律清空（否则会撞 `turns` 的 CHECK 约束）；off_topic/unknown 不再硬追同一个考核点，直接换点。
+- 收尾轮补上 `structure_score`（只评表达结构），快速场最后两轮不再整段空着。
+- 会话快照不再塞 `secrets_enc`：`resume_snapshot` 只存密封后的 `parsed`（占位符），面试出题不需要真实姓名/手机，也避免把加密字段放进 JSON。
+- 先扣额度再出题：额度用尽时不再先花两次模型调用；评分版本只读一次；`strength` 由 `strength_for_budget()` 推导，去掉魔法数字 6。
+- `UnknownVersion` 改为 `422 unknown_scoring_version`，对齐 spec 的错误约定；新增不变量 I19（原 I18 已给评分版本唯一索引），避免编号重复。
+- 仍保留：`quota_charged` 只写不读（重试开场是新的会话请求，没有幂等键；续答/结束本来就不扣费）；用户主动放弃接口、SSE、hint/跳过、后台调度器留给 07/11。
 
 **后续 / 推迟**
 

@@ -36,6 +36,10 @@ _EVALUATE_SYSTEM = """你是严格的技术面试评分员。根据评分锚点�
 5. 回答与问题无关时 quality=off_topic；无法判断时 quality=unknown。
 6. 不引用任何外部知识，不要编造候选人没说过的话。"""
 
+_CLOSING_SYSTEM = """你在给面试的收尾轮评表达结构，不评技术维度。
+只输出 JSON：{"structure_score":1-5|null,"evidence":["候选人原话"]}。
+必须引用原话；取不到就返回 null 和空数组。"""
+
 
 class InterviewLLMPort:
     def plan(
@@ -165,6 +169,44 @@ class InterviewLLMPort:
             structure_score=_score(data.get("structure_score")),
             evidence=tuple(str(item) for item in evidence) if isinstance(evidence, list) else (),
             insufficient=bool(data.get("insufficient")),
+        )
+
+    def evaluate_closing(
+        self,
+        *,
+        question: str,
+        answer: str,
+        rubric: Rubric,
+    ) -> engine.TurnEvaluation:
+        anchors = {
+            str(score): text
+            for score, text in sorted(rubric.anchors["communication"].items())
+        }
+        reply = llm.complete(
+            purpose="scoring",
+            messages=[
+                {"role": "system", "content": _CLOSING_SYSTEM},
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        {
+                            "structure_anchors": anchors,
+                            "question": question,
+                            "answer": answer,
+                        },
+                        ensure_ascii=False,
+                    ),
+                },
+            ],
+            json_mode=True,
+            temperature=0.1,
+        )
+        data = _load(reply.text)
+        evidence = data.get("evidence")
+        return engine.TurnEvaluation(
+            quality="answered",
+            structure_score=_score(data.get("structure_score")),
+            evidence=tuple(str(item) for item in evidence) if isinstance(evidence, list) else (),
         )
 
 

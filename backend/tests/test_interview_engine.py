@@ -60,6 +60,9 @@ class FakePort:
             return self.evaluations.pop(0)
         return TurnEvaluation(quality="answered", score=4, evidence=("我说了具体做法",))
 
+    def evaluate_closing(self, *, question, answer, rubric):
+        return TurnEvaluation(quality="answered", structure_score=3, evidence=("收尾的原话",))
+
 
 def _rubric() -> Rubric:
     return Rubric(
@@ -147,6 +150,25 @@ def test_score_without_evidence_becomes_insufficient_and_does_not_resolve() -> N
     assert result.state.current_point_idx == 0  # 同一考核点继续追问
 
 
+def test_unknown_or_off_topic_answer_moves_on_instead_of_hard_following_up() -> None:
+    port = FakePort(
+        evaluations=[TurnEvaluation(quality="off_topic", score=4, evidence=("跑题的原话",))]
+    )
+    state = _start(port).state
+
+    result = respond(
+        state,
+        "这个问题我没准备过，随便说点别的吧。",
+        port=port,
+        rubric=_rubric(),
+    )
+
+    assert result.turn.quality == "off_topic"
+    assert result.turn.insufficient is True
+    assert result.turn.score is None
+    assert result.state.current_point_idx == 1
+
+
 def test_a_point_stops_at_three_layers_then_moves_to_the_next_one() -> None:
     insufficient = TurnEvaluation(score=None, insufficient=True)
     port = FakePort(evaluations=[insufficient, insufficient, insufficient])
@@ -198,6 +220,8 @@ def test_six_answered_rounds_finish_a_quick_session() -> None:
     assert state.rounds_used == 6
     assert state.status == "finished"
     assert state.current_question is None
+    # 收尾轮仍然评表达结构，不能整段空着。
+    assert state.turns[-1].structure_score == 3
 
 
 def test_standard_session_uses_closing_rounds_until_the_minimum() -> None:

@@ -6,7 +6,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field, field_serializer
 
 from ..models import Turn
-from ..services import quota
+from ..services import interview_engine, quota
 from ..services import sessions as session_service
 from .deps import CurrentUser, DbSession
 
@@ -107,7 +107,7 @@ def _session_out(db: DbSession, user: CurrentUser, view: session_service.Session
     return SessionOut(
         id=session.id,
         mode=session.mode,
-        strength="quick" if session.round_budget == 6 else "standard",
+        strength=interview_engine.strength_for_budget(session.round_budget),
         status=session.status,
         rounds_used=session.rounds_used,
         round_budget=session.round_budget,

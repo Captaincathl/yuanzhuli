@@ -52,6 +52,9 @@ class ScriptedPort:
             return self.evaluations.pop(0)
         return TurnEvaluation(quality="answered", score=4, evidence=("候选人的原话",))
 
+    def evaluate_closing(self, *, question, answer, rubric):
+        return TurnEvaluation(quality="answered", structure_score=3, evidence=("收尾的原话",))
+
 
 def _make_user(db, email: str = "session@example.com") -> User:
     user = User(id=new_id(), email=email, email_verified_at=utcnow(), last_login_at=utcnow())
@@ -257,7 +260,7 @@ def test_idle_timeout_finishes_after_the_minimum_and_marks_incomplete(db) -> Non
     assert settled.session.incomplete == 1
 
 
-def test_expired_ongoing_session_becomes_abandoned(db) -> None:
+def test_expired_ongoing_session_becomes_abandoned_below_the_minimum(db) -> None:
     user = _make_user(db)
     resume, job = _archives(db, user)
     port = ScriptedPort()
@@ -270,6 +273,26 @@ def test_expired_ongoing_session_becomes_abandoned(db) -> None:
 
     assert settled.session.status == "abandoned"
     assert settled.session.current_question is None
+
+
+def test_expired_session_after_the_minimum_is_finished_incomplete(db) -> None:
+    user = _make_user(db)
+    resume, job = _archives(db, user)
+    insufficient = TurnEvaluation(quality="answered", insufficient=True)
+    port = ScriptedPort(evaluations=[insufficient] * 12)
+    view = sessions.create_session(
+        db, user.id, job_id=job.id, resume_id=resume.id, now=NOW, port=port
+    )
+    answer = "这是一个足够长但没有任何可引用证据的回答。"
+    for _ in range(8):
+        sessions.answer_session(db, user.id, view.session.id, answer, now=NOW, port=port)
+
+    settled = sessions.get_session(
+        db, user.id, view.session.id, now=NOW + timedelta(days=8)
+    )
+
+    assert settled.session.status == "finished"
+    assert settled.session.incomplete == 1
 
 
 def test_expire_stale_sessions_sweeps_abandoned(db) -> None:
@@ -286,6 +309,26 @@ def test_expire_stale_sessions_sweeps_abandoned(db) -> None:
     assert db.get(InterviewSession, view.session.id).status == "abandoned"
 
 
+def test_expire_stale_sessions_finishes_sessions_that_reached_the_minimum(db) -> None:
+    user = _make_user(db)
+    resume, job = _archives(db, user)
+    insufficient = TurnEvaluation(quality="answered", insufficient=True)
+    port = ScriptedPort(evaluations=[insufficient] * 12)
+    view = sessions.create_session(
+        db, user.id, job_id=job.id, resume_id=resume.id, now=NOW, port=port
+    )
+    answer = "这是一个足够长但没有任何可引用证据的回答。"
+    for _ in range(8):
+        sessions.answer_session(db, user.id, view.session.id, answer, now=NOW, port=port)
+
+    count = sessions.expire_stale_sessions(db, now=NOW + timedelta(days=8))
+
+    assert count == 1
+    row = db.get(InterviewSession, view.session.id)
+    assert row.status == "finished"
+    assert row.incomplete == 1
+
+
 def test_snapshots_can_be_read_back_for_the_engine(db) -> None:
     user = _make_user(db)
     resume, job = _archives(db, user)
@@ -297,7 +340,8 @@ def test_snapshots_can_be_read_back_for_the_engine(db) -> None:
     resume_context = sessions._resume_context(view.session.resume_snapshot)
     job_context = sessions._job_context(view.session.job_snapshot)
 
-    assert resume_context["parsed"]["basics"]["name"] == "张三"
+    assert resume_context["parsed"]["basics"]["name"] == "[姓名_1]"
+    assert "secrets_enc" not in view.session.resume_snapshot
     assert job_context["company"] == "北京字节跳动科技有限公司"
     assert job_context["title"] == "后端工程师"
 

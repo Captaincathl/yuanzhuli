@@ -169,6 +169,14 @@ class InterviewPort(Protocol):
         rubric: Rubric,
     ) -> TurnEvaluation: ...
 
+    def evaluate_closing(
+        self,
+        *,
+        question: str,
+        answer: str,
+        rubric: Rubric,
+    ) -> TurnEvaluation: ...
+
 
 def rules_for(strength: str) -> tuple[int, int]:
     if strength == "quick":
@@ -176,6 +184,10 @@ def rules_for(strength: str) -> tuple[int, int]:
     if strength == "standard":
         return STANDARD_BUDGET, STANDARD_MIN
     raise InterviewRuleError(f"未知强度 {strength}；只能是 quick / standard")
+
+
+def strength_for_budget(round_budget: int) -> str:
+    return "quick" if round_budget == QUICK_BUDGET else "standard"
 
 
 def start(
@@ -259,13 +271,18 @@ def respond(
     next_idx: int | None
 
     if point is None:
-        # 收尾轮：只评表达，不给维度分；不计入任何考核点。
+        # 收尾轮：不评维度分，但仍评表达结构；不计入任何考核点。
+        closing = port.evaluate_closing(
+            question=state.current_question, answer=text, rubric=rubric
+        )
         turn = TurnState(
             idx=idx,
             point_idx=None,
             question=state.current_question,
             answer=text,
             quality="answered",
+            structure_score=_structure_score(closing.structure_score),
+            evidence=tuple(item.strip() for item in closing.evidence if item and item.strip()),
         )
         next_idx = None
     else:
@@ -291,7 +308,8 @@ def respond(
             evidence=evaluation.evidence,
             insufficient=evaluation.insufficient,
         )
-        if updated_point.resolved or layers >= point.target_layers:
+        unusable = evaluation.quality in ("unknown", "off_topic")
+        if updated_point.resolved or layers >= point.target_layers or unusable:
             next_idx = _next_point_idx(points, current=point.idx)
         else:
             next_idx = point.idx
@@ -425,6 +443,9 @@ def _normalize_evaluation(point: PointState, raw: TurnEvaluation) -> TurnEvaluat
         else None
     )
     evidence = tuple(item.strip() for item in raw.evidence if item and item.strip())
+    if raw.insufficient:
+        # 「信息不足」和分数互斥；即使模型同时给了，也以信息不足为准。
+        score = None
     insufficient = bool(raw.insufficient) or score is None
     if score is not None and not evidence:
         # 有分必有据：没有原话就退回信息不足，不拿中间分充数。
@@ -441,3 +462,7 @@ def _normalize_evaluation(point: PointState, raw: TurnEvaluation) -> TurnEvaluat
         evidence=evidence,
         insufficient=insufficient,
     )
+
+
+def _structure_score(value: int | None) -> int | None:
+    return value if isinstance(value, int) and 1 <= value <= 5 else None

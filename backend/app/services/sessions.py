@@ -106,10 +106,10 @@ def create_session(
     job_snapshot = _job_snapshot(job_row)
     job_context = _job_context(job_snapshot)
 
-    current_rubric = rubric_service.require_scorable(
-        db, rubric_service.current(db).version
-    )
+    current_rubric = rubric_service.current(db)
     selected_port = port or default_port()
+    # 先扣额度、再出题：额度已经用尽时不必再花两次模型调用。
+    quota.charge_interview(db, user_id, now=moment)
     started = engine.start(
         mode=mode,
         strength=strength,
@@ -118,9 +118,6 @@ def create_session(
         job=job_context,
         rubric=current_rubric,
     )
-
-    # 先扣额度、再写会话：两者在同一个事务里，任何一步失败都不会留下半场会话。
-    quota.charge_interview(db, user_id, now=moment)
 
     session = InterviewSession(
         id=new_id(),
@@ -271,18 +268,34 @@ def end_session(
 
 
 def expire_stale_sessions(db: Session, *, now: datetime | None = None) -> int:
-    """后台任务入口：把超过 7 天的进行中会话转为已放弃，返回处理条数。"""
+    """后台任务入口：7 天到期后按轮数分流，已达下限的收尾标未完成，其余转已放弃。"""
     moment = now or utcnow()
-    result = db.execute(
+    finished = db.execute(
         update(InterviewSession)
         .where(
             InterviewSession.status == "ongoing",
             InterviewSession.expires_at <= moment,
+            InterviewSession.rounds_used >= InterviewSession.min_rounds,
+        )
+        .values(
+            status="finished",
+            incomplete=1,
+            current_question=None,
+            current_point_idx=None,
+            ended_at=moment,
+        )
+    )
+    abandoned = db.execute(
+        update(InterviewSession)
+        .where(
+            InterviewSession.status == "ongoing",
+            InterviewSession.expires_at <= moment,
+            InterviewSession.rounds_used < InterviewSession.min_rounds,
         )
         .values(status="abandoned", current_question=None, current_point_idx=None)
     )
     db.commit()
-    return int(result.rowcount or 0)
+    return int((finished.rowcount or 0) + (abandoned.rowcount or 0))
 
 
 def resume_snapshot_view(snapshot: dict[str, object] | None) -> dict[str, object] | None:
@@ -307,7 +320,13 @@ def _settle_time(db: Session, session: InterviewSession, moment: datetime) -> No
     if session.status != "ongoing":
         return
     if session.expires_at <= moment:
-        session.status = "abandoned"
+        if session.rounds_used >= session.min_rounds:
+            # 已经答够下限：7 天内没回来，也要留一份「未完成」的结果，而不是当没发生过。
+            session.status = "finished"
+            session.incomplete = 1
+            session.ended_at = moment
+        else:
+            session.status = "abandoned"
         session.current_question = None
         session.current_point_idx = None
         db.commit()
@@ -373,7 +392,7 @@ def _state(view: SessionView) -> engine.SessionState:
     session = view.session
     return engine.SessionState(
         mode=session.mode,
-        strength="quick" if session.round_budget == engine.QUICK_BUDGET else "standard",
+        strength=engine.strength_for_budget(session.round_budget),
         round_budget=session.round_budget,
         min_rounds=session.min_rounds,
         rounds_used=session.rounds_used,
@@ -388,12 +407,12 @@ def _state(view: SessionView) -> engine.SessionState:
 
 
 def _resume_snapshot(row: ResumeProfile) -> dict[str, object]:
+    # 快照不放 secrets_enc：parsed 已是占位符，面试出题不需要真实姓名/手机。
     return {
         "id": row.id,
         "name": row.name,
         "direction": row.direction,
         "parsed": row.parsed,
-        "secrets_enc": _b64(row.secrets_enc),
     }
 
 
@@ -407,14 +426,12 @@ def _job_snapshot(row: JobProfile) -> dict[str, object]:
 
 
 def _resume_context(snapshot: dict[str, object]) -> dict[str, object]:
+    parsed = snapshot.get("parsed")
     return {
         "id": snapshot.get("id"),
         "name": snapshot.get("name"),
         "direction": snapshot.get("direction"),
-        "parsed": resume_content.open_parsed(
-            snapshot.get("parsed") if isinstance(snapshot.get("parsed"), dict) else {},
-            _unb64(snapshot.get("secrets_enc")),
-        ),
+        "parsed": resume_content.open_parsed(parsed if isinstance(parsed, dict) else {}, None),
     }
 
 

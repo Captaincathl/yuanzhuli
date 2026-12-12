@@ -51,6 +51,9 @@ class VersionExists(RubricError):
 class UnknownVersion(RubricError):
     """查了一个不存在的版本。"""
 
+    status_code = 422
+    code = "unknown_scoring_version"
+
 
 class NoActiveVersion(RubricError):
     """没有任何生效中的版本，评分无从下手。"""

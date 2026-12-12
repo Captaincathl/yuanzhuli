@@ -36,6 +36,9 @@ class ApiPort:
             return self.evaluations.pop(0)
         return TurnEvaluation(score=4, evidence=("候选人的原话",))
 
+    def evaluate_closing(self, *, question, answer, rubric):
+        return TurnEvaluation(structure_score=3, evidence=("收尾的原话",))
+
 
 @pytest.fixture(autouse=True)
 def _seed_rubric(db) -> None:
