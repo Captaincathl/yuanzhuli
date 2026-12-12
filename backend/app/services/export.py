@@ -36,7 +36,7 @@ from .settings import AccountNotFound, company_masking_enabled
 
 logger = logging.getLogger("app.export")
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2：加上 practice_records 与 study_plans（ADR-0009）
 
 
 def build_export(db: Session, user_id: str) -> dict[str, object]:

@@ -35,6 +35,13 @@ class StudyPlan(Base):
         CheckConstraint("status IN ('active','done')", name="ck_study_plan_status"),
         # 「这个人当前的那份计划」是每次打开工作台都要查的
         Index("ix_study_plan_user_status", "user_id", "status"),
+        # 一个人同时只能有一份 active 计划，否则「今天练哪份」取决于查询顺序（I22）
+        Index(
+            "ux_study_plan_active",
+            "user_id",
+            unique=True,
+            sqlite_where=text("status = 'active'"),
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)

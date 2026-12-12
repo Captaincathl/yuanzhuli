@@ -11,6 +11,7 @@ import {
 } from '@/api/practice'
 import type { PlanDay, PlanSnapshot } from '@/api/types'
 import SiteNav from '@/components/SiteNav.vue'
+import { labelOfDate, percentOf } from '@/lib/display'
 
 const snapshot = ref<PlanSnapshot | null>(null)
 const loading = ref(true)
@@ -19,25 +20,13 @@ const notice = ref('')
 const creating = ref(false)
 const ticking = ref('')
 
-const weekday = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
-
 const today = computed<PlanDay | null>(() => snapshot.value?.today ?? null)
 const days = computed<PlanDay[]>(() => snapshot.value?.plan?.days ?? [])
 const progress = computed(() => snapshot.value?.progress ?? null)
 const target = computed(() => progress.value?.target ?? 3)
-const progressPercent = computed(() => {
-  if (!progress.value || progress.value.target <= 0) return 0
-  return Math.min(100, Math.round((progress.value.done / progress.value.target) * 100))
-})
-
-/** 服务端按应用时区给的日期优先：浏览器时区不同时，页面不该差一天。 */
-function labelOfDate(iso: string): string {
-  const parts = iso.split('-').map(Number)
-  if (parts.length !== 3 || parts.some((part) => !Number.isInteger(part))) return iso
-  const [year, month, day] = parts
-  const index = new Date(Date.UTC(year, month - 1, day)).getUTCDay()
-  return `${month} 月 ${day} 日 · ${weekday[index]}`
-}
+const progressPercent = computed(() =>
+  progress.value ? percentOf(progress.value.done, progress.value.target) : 0,
+)
 
 async function load(): Promise<void> {
   loading.value = true
@@ -188,7 +177,9 @@ onMounted(load)
 
             <div v-else class="empty-state">
               <strong>还没有计划</strong>
-              <span>计划会给接下来七天各排三道题，题来自题库，并尽量避开你已经标「会」的。</span>
+              <span>
+                计划会给接下来七天各排三道题，题来自题库，并尽量避开你已经标「会」的。刚做完一期的话，这里可以接着排下一期。
+              </span>
               <button class="btn-primary empty-cta" type="button" :disabled="creating" @click="generate">
                 <span>{{ creating ? '正在排…' : '生成七天计划' }}</span><span>→</span>
               </button>

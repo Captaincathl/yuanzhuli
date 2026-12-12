@@ -38,6 +38,14 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index("ix_study_plan_user_status", "study_plans", ["user_id", "status"])
+    # 一个人同时只能有一份 active 计划（I22）：否则「今天练哪份」取决于查询顺序
+    op.create_index(
+        "ux_study_plan_active",
+        "study_plans",
+        ["user_id"],
+        unique=True,
+        sqlite_where=sa.text("status = 'active'"),
+    )
 
     op.create_table(
         "study_plan_days",
@@ -56,5 +64,6 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_table("study_plan_days")
+    op.drop_index("ux_study_plan_active", table_name="study_plans")
     op.drop_index("ix_study_plan_user_status", table_name="study_plans")
     op.drop_table("study_plans")

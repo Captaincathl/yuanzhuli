@@ -15,10 +15,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from app.clock import local_today
 from app.config import settings
-from app.models import DebriefReport, InterviewSession, User, new_id
+from app.models import DebriefReport, InterviewSession, StudyPlan, User, new_id
 from app.services import practice, rubric, study_plan
 
 # 北京 2026-12-12 10:00
@@ -260,6 +261,74 @@ def test_creating_a_plan_twice_reuses_the_active_one(db) -> None:
 
     assert first.id == second.id
     assert db.execute(text("SELECT COUNT(*) FROM study_plans")).scalar_one() == 1
+
+
+def test_only_one_active_plan_per_user_is_allowed_by_the_database(db) -> None:
+    user_id = _user(db)
+    db.add(StudyPlan(id=new_id(), user_id=user_id, status="active"))
+    db.add(StudyPlan(id=new_id(), user_id=user_id, status="active"))
+
+    with pytest.raises(IntegrityError):
+        db.commit()
+    db.rollback()
+
+
+def test_an_expired_plan_is_replaced_when_todays_task_is_materialised(db) -> None:
+    user_id = _user(db)
+    old = study_plan.create_plan(db, user_id, now=NOW)
+    later = NOW + timedelta(days=10)
+
+    today = study_plan.materialize_today(db, user_id, now=later)
+    fresh = study_plan.plan_for(db, user_id, now=later)
+
+    assert today is not None and fresh is not None
+    assert fresh.id != old.id
+    assert today.date not in {day.date for day in fresh.days}
+    stored = db.execute(
+        text("SELECT status FROM study_plans WHERE id = :id"), {"id": old.id}
+    ).scalar_one()
+    assert stored == "done"
+
+
+def test_the_last_day_of_a_window_keeps_its_task_and_can_start_a_new_window(db) -> None:
+    """窗口最后一天：今天仍然是计划里的第 7 天；再点生成才换新一期，今天的题不变。"""
+    user_id = _user(db)
+    first = study_plan.create_plan(db, user_id, now=NOW)
+    last_day = NOW + timedelta(days=7)
+
+    task = study_plan.materialize_today(db, user_id, now=last_day)
+
+    assert task is not None
+    assert task.date == first.days[-1].date
+    assert study_plan.plan_for(db, user_id, now=last_day) is None  # 没有「明天以后」了
+
+    rotated = study_plan.create_plan(db, user_id, now=last_day)
+    still = study_plan.today_task(db, user_id, now=last_day)
+
+    assert rotated.id != first.id
+    assert rotated.days[0].date == task.date + timedelta(days=1)
+    assert still is not None
+    assert [question.id for question in still.questions] == [
+        question.id for question in task.questions
+    ]
+    stored = db.execute(
+        text("SELECT status FROM study_plans WHERE id = :id"), {"id": first.id}
+    ).scalar_one()
+    assert stored == "done"
+
+
+def test_writing_the_same_day_twice_keeps_the_first_questions(db) -> None:
+    """并发时第二个写入会被唯一约束忽略：不抛错，也不换掉先写下的题。"""
+    user_id = _user(db)
+    plan = study_plan.create_plan(db, user_id, now=NOW)
+    today = local_today(NOW)
+
+    first = study_plan._write_day(db, plan.id, today, ["q-a", "q-b"])
+    second = study_plan._write_day(db, plan.id, today, ["q-c"])
+
+    assert first is not None and second is not None
+    assert second.id == first.id
+    assert second.question_ids == ["q-a", "q-b"]
 
 
 # --- 勾掉完成 -------------------------------------------------------------

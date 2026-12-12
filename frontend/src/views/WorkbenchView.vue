@@ -15,6 +15,7 @@ import {
 } from '@/api/sessions'
 import type { Job, PlanSnapshot, Resume } from '@/api/types'
 import SiteNav from '@/components/SiteNav.vue'
+import { browserDateLabel, labelOfDate, percentOf } from '@/lib/display'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
@@ -40,22 +41,11 @@ const practiceTarget = computed(() => practice.value?.progress.target ?? 3)
 const todayTask = computed(() => practice.value?.today ?? null)
 const todayDone = computed(() => practice.value?.progress.done ?? 0)
 
-const now = new Date()
-const browserWeekday = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
-const browserDateLabel = `${now.getFullYear()} 年 ${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${browserWeekday[now.getDay()]}`
-
 /** 服务端按应用时区算出的日期优先：否则浏览器时区与后端不同时，页面会差一天。 */
-function labelOfDate(iso: string): string | null {
-  const parts = iso.split('-').map(Number)
-  if (parts.length !== 3 || parts.some((part) => !Number.isInteger(part))) return null
-  const [year, month, day] = parts
-  const weekday = browserWeekday[new Date(Date.UTC(year, month - 1, day)).getUTCDay()]
-  return `${year} 年 ${month} 月 ${day} 日 · ${weekday}`
-}
-
-const dateLabel = computed(
-  () =>
-    (practice.value ? labelOfDate(practice.value.progress.date) : null) ?? browserDateLabel,
+const dateLabel = computed(() =>
+  practice.value
+    ? labelOfDate(practice.value.progress.date, { withYear: true })
+    : browserDateLabel(),
 )
 
 const selectedResume = computed(
@@ -83,9 +73,7 @@ const quotaText = computed(() => {
 
 const practiceWidth = computed(() => {
   const progress = practice.value?.progress
-  if (!progress || progress.target <= 0) return '0%'
-  const percent = Math.min(100, Math.round((progress.done / progress.target) * 100))
-  return `${percent}%`
+  return `${progress ? percentOf(progress.done, progress.target) : 0}%`
 })
 
 function remainingDays(expiresAt: string): number {

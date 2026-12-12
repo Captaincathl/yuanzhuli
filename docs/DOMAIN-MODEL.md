@@ -323,6 +323,8 @@ CREATE TABLE study_plans (
 );
 -- 每次打开工作台都要查「这个人当前的那份计划」
 CREATE INDEX ix_study_plan_user_status ON study_plans(user_id, status);
+-- 同时只有一份 active 计划（I22）
+CREATE UNIQUE INDEX ux_study_plan_active ON study_plans(user_id) WHERE status = 'active';
 
 CREATE TABLE study_plan_days (
   id          TEXT PRIMARY KEY,

@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..clock import local_day_bounds_of, local_today, utcnow, zone
@@ -87,28 +89,21 @@ def plan_for(db: Session, user_id: str, *, now: datetime | None = None) -> Plan 
     plan = _current_active(db, user_id)
     if plan is None:
         return None
-    today = local_today(now or utcnow())
-    upcoming = [row for row in _rows(db, plan) if date.fromisoformat(row.day_date) > today]
-    if not upcoming:
-        return None
-    return Plan(id=plan.id, status=plan.status, days=_days(db, user_id, upcoming))
+    view = _plan_view(db, user_id, plan, local_today(now or utcnow()))
+    return view if view.days else None
 
 
 def today_task(db: Session, user_id: str, *, now: datetime | None = None) -> Day | None:
-    """今天的任务；没生成过就是 None（页面显示「今日暂无任务」）。"""
-    plan = _current_active(db, user_id)
-    if plan is None:
+    """今天的任务；没生成过就是 None（页面显示「今日暂无任务」）。
+
+    按日期在**这个人所有计划**里找：计划到期轮换后，今天这一行还留在旧计划里，
+    它仍然是今天的任务，不该跟着旧计划一起消失。
+    """
+    found = _find_day(db, user_id, local_today(now or utcnow()))
+    if found is None:
         return None
-    day = local_today(now or utcnow())
-    row = db.scalar(
-        select(StudyPlanDay).where(
-            StudyPlanDay.plan_id == plan.id,
-            StudyPlanDay.day_date == day.isoformat(),
-        )
-    )
-    if row is None:
-        return None
-    return _days(db, user_id, [row])[0]
+    row, _plan = found
+    return _day_views(db, user_id, [row])[0]
 
 
 # --- 写 -------------------------------------------------------------------
@@ -120,8 +115,8 @@ def create_plan(db: Session, user_id: str, *, now: datetime | None = None) -> Pl
     today = local_today(moment)
     active = _active_plans(db, user_id)
     for plan in active:
-        if not _expired(_rows(db, plan), today):
-            return _plan_of(db, user_id, plan, today)
+        if not _expired(_day_rows(db, plan), today):
+            return _plan_view(db, user_id, plan, today)
 
     for plan in active:
         plan.status = "done"
@@ -129,7 +124,16 @@ def create_plan(db: Session, user_id: str, *, now: datetime | None = None) -> Pl
 
     plan = StudyPlan(id=new_id(), user_id=user_id)
     db.add(plan)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        # 另一个请求刚好建好了（双开工作台、8:00 的定时任务撞上手动生成）：
+        # 用它的，别留下第二份 active。部分唯一索引在库里兜住了「只有一份」。
+        db.rollback()
+        existing = _current_active(db, user_id)
+        if existing is None:
+            raise
+        return _plan_view(db, user_id, existing, today)
 
     kinds = weak_kinds(db, user_id)
     used: set[str] = set()
@@ -141,65 +145,85 @@ def create_plan(db: Session, user_id: str, *, now: datetime | None = None) -> Pl
             StudyPlanDay(
                 id=new_id(),
                 plan_id=plan.id,
-                day_date=day.isoformat(),
+                day_date=_day_text(day),
                 question_ids=[question.id for question in picked],
             )
         )
     db.commit()
-    return _plan_of(db, user_id, plan, today)
+    return _plan_view(db, user_id, plan, today)
 
 
 def materialize_today(db: Session, user_id: str, *, now: datetime | None = None) -> Day | None:
     """把今天的三个题写进计划。已经有这一行就原样返回——重跑不会换题、不会多一行。"""
     moment = now or utcnow()
     today = local_today(moment)
+
+    existing = _find_day(db, user_id, today)
+    if existing is not None:
+        return _day_views(db, user_id, [existing[0]])[0]
+
     plan = _current_active(db, user_id)
-    if plan is None:
+    if plan is None or _expired(_day_rows(db, plan), today):
+        # 窗口过完了：旧计划收成 done，新计划从明天起重排（今天的任务还是要给）
         create_plan(db, user_id, now=moment)
         plan = _current_active(db, user_id)
-        if plan is None:
+        if plan is None or _expired(_day_rows(db, plan), today):
             return None
 
-    rows = _rows(db, plan)
-    existing = next((row for row in rows if row.day_date == today.isoformat()), None)
-    if existing is not None:
-        return _days(db, user_id, [existing])[0]
-
     # 今天这 3 道不跟计划里的 21 道撞车：计划负责这一周，今天负责“现在做点什么”
-    used = {question_id for row in rows for question_id in row.question_ids}
+    used = {
+        question_id
+        for row in _day_rows(db, plan)
+        for question_id in row.question_ids or ()
+    }
     picked = _pick(db, user_id, DAILY_QUESTIONS, exclude=used, kinds=weak_kinds(db, user_id))
     if not picked:
         return None
 
-    row = StudyPlanDay(
-        id=new_id(),
-        plan_id=plan.id,
-        day_date=today.isoformat(),
-        question_ids=[question.id for question in picked],
+    row = _write_day(db, plan.id, today, [question.id for question in picked])
+    if row is None:
+        return None
+    return _day_views(db, user_id, [row])[0]
+
+
+def _write_day(
+    db: Session, plan_id: str, day: date, question_ids: Sequence[str]
+) -> StudyPlanDay | None:
+    """写一天的任务；同一天已经写过就保留原来那份。
+
+    先写的赢，靠 `UNIQUE(plan_id, day_date)` 兜住并发：两个请求同时看到「今天还没有」时，
+    第二个的插入会被忽略，读回来的仍是第一个写下的题。宁可少一件事，不要 500。
+    """
+    db.execute(
+        sqlite_insert(StudyPlanDay)
+        .values(
+            id=new_id(),
+            plan_id=plan_id,
+            day_date=_day_text(day),
+            question_ids=list(question_ids),
+        )
+        .on_conflict_do_nothing(index_elements=["plan_id", "day_date"])
     )
-    db.add(row)
     db.commit()
-    return _days(db, user_id, [row])[0]
+    return db.scalar(
+        select(StudyPlanDay).where(
+            StudyPlanDay.plan_id == plan_id,
+            StudyPlanDay.day_date == _day_text(day),
+        )
+    )
 
 
 def set_day_done(
     db: Session, user_id: str, day: date, done: bool, *, now: datetime | None = None
 ) -> Day:
     """勾掉 / 取消勾掉计划里的一天。只能动自己的计划。"""
-    plan = _current_active(db, user_id)
-    if plan is None:
+    found = _find_day(db, user_id, day)
+    if found is None:
         raise DayNotFound()
-    row = db.scalar(
-        select(StudyPlanDay).where(
-            StudyPlanDay.plan_id == plan.id,
-            StudyPlanDay.day_date == day.isoformat(),
-        )
-    )
-    if row is None:
-        raise DayNotFound()
+    row, _plan = found
     row.done = int(bool(done))
     db.commit()
-    return _days(db, user_id, [row])[0]
+    return _day_views(db, user_id, [row])[0]
 
 
 def run_daily(db: Session, *, now: datetime | None = None) -> int:
@@ -299,27 +323,26 @@ def _by_kind(pool: Sequence[Question], kinds: Sequence[str]) -> list[Question]:
 # --- 组装 -----------------------------------------------------------------
 
 
-def _current_active(db: Session, user_id: str) -> StudyPlan | None:
-    statement = (
-        select(StudyPlan)
-        .where(StudyPlan.user_id == user_id, StudyPlan.status == "active")
-        .order_by(StudyPlan.created_at.desc(), StudyPlan.id.desc())
-        .limit(1)
-    )
-    return db.scalar(statement)
-
-
-def _active_plans(db: Session, user_id: str) -> list[StudyPlan]:
+def _plans(db: Session, user_id: str) -> list[StudyPlan]:
+    """这个人的全部计划，最近的在前：到期轮换后，旧计划的今天那一行还要能找到。"""
     return list(
         db.execute(
             select(StudyPlan)
-            .where(StudyPlan.user_id == user_id, StudyPlan.status == "active")
+            .where(StudyPlan.user_id == user_id)
             .order_by(StudyPlan.created_at.desc(), StudyPlan.id.desc())
         ).scalars()
     )
 
 
-def _rows(db: Session, plan: StudyPlan) -> list[StudyPlanDay]:
+def _current_active(db: Session, user_id: str) -> StudyPlan | None:
+    return next((plan for plan in _plans(db, user_id) if plan.status == "active"), None)
+
+
+def _active_plans(db: Session, user_id: str) -> list[StudyPlan]:
+    return [plan for plan in _plans(db, user_id) if plan.status == "active"]
+
+
+def _day_rows(db: Session, plan: StudyPlan) -> list[StudyPlanDay]:
     return list(
         db.execute(
             select(StudyPlanDay)
@@ -329,18 +352,33 @@ def _rows(db: Session, plan: StudyPlan) -> list[StudyPlanDay]:
     )
 
 
+def _find_day(
+    db: Session, user_id: str, day: date
+) -> tuple[StudyPlanDay, StudyPlan] | None:
+    """按日期找到这一天，连同它所属的计划。计划换了，今天这一行仍能找到。"""
+    for plan in _plans(db, user_id):
+        row = db.scalar(
+            select(StudyPlanDay).where(
+                StudyPlanDay.plan_id == plan.id,
+                StudyPlanDay.day_date == _day_text(day),
+            )
+        )
+        if row is not None:
+            return row, plan
+    return None
+
+
 def _expired(rows: Sequence[StudyPlanDay], today: date) -> bool:
-    if not rows:
-        return True
-    return date.fromisoformat(rows[-1].day_date) < today
+    """窗口里已经没有「明天以后」的日子了：这一期排完了，该重排。"""
+    return not any(_day_of(row.day_date) > today for row in rows)
 
 
-def _plan_of(db: Session, user_id: str, plan: StudyPlan, today: date) -> Plan:
-    rows = [row for row in _rows(db, plan) if date.fromisoformat(row.day_date) > today]
-    return Plan(id=plan.id, status=plan.status, days=_days(db, user_id, rows))
+def _plan_view(db: Session, user_id: str, plan: StudyPlan, today: date) -> Plan:
+    rows = [row for row in _day_rows(db, plan) if _day_of(row.day_date) > today]
+    return Plan(id=plan.id, status=plan.status, days=_day_views(db, user_id, rows))
 
 
-def _days(db: Session, user_id: str, rows: Sequence[StudyPlanDay]) -> tuple[Day, ...]:
+def _day_views(db: Session, user_id: str, rows: Sequence[StudyPlanDay]) -> tuple[Day, ...]:
     if not rows:
         return ()
     wanted = {question_id for row in rows for question_id in row.question_ids or ()}
@@ -352,10 +390,10 @@ def _days(db: Session, user_id: str, rows: Sequence[StudyPlanDay]) -> tuple[Day,
         if wanted
         else {}
     )
-    answered = _answered_by_day(db, user_id, [date.fromisoformat(row.day_date) for row in rows])
+    answered = _answered_by_day(db, user_id, [_day_of(row.day_date) for row in rows])
     days: list[Day] = []
     for row in rows:
-        day = date.fromisoformat(row.day_date)
+        day = _day_of(row.day_date)
         ids = [str(question_id) for question_id in row.question_ids or ()]
         picked = tuple(questions[question_id] for question_id in ids if question_id in questions)
         days.append(
@@ -367,6 +405,14 @@ def _days(db: Session, user_id: str, rows: Sequence[StudyPlanDay]) -> tuple[Day,
             )
         )
     return tuple(days)
+
+
+def _day_text(day: date) -> str:
+    return day.isoformat()
+
+
+def _day_of(text_value: str) -> date:
+    return date.fromisoformat(text_value)
 
 
 def _answered_by_day(

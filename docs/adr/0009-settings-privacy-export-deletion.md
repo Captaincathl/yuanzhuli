@@ -12,6 +12,7 @@
 
 **3. 导出是同步的单文件 JSON，内容是用户自己的明文。**
 接口直接返回附件，包含账号、偏好、简历（含解密后的原文与结构化内容）、岗位（含公司名与 JD 原文）、会话（快照视图、考核点、逐题记录）、额度；`reports` 与 `practice_records` 在 08/10 建表前先以空数组占位，导出契约不再变化。导出必须给明文，否则「带走数据」没有意义。
+11 上线学习计划后导出增加了 `study_plans`（计划与每天的题号/题面）这一顶层键，`schema_version` 从 1 升到 2；只增不改，旧字段形状保持不变。
 
 **4. 删号是逐表硬删除，只留邮箱指纹。**
 会话子表（`turns` / `assessment_points`）没有到 `users` 的直接外键，不能指望级联；`app/services/settings.py` 显式按用户清空每一张表。上传件**先于**数据库删除：文件删不掉就整单报错、账号与墓碑都不动，避免「用户行没了、个人文件还在」。唯一留下的是一行 `deleted_accounts.email_hash = HMAC(MASTER_KEY, email)`（主密钥缺失时退回 JWT 密钥；不用 JWT 密钥是因为它会被轮换，一换墓碑就失效），不可逆、不含邮箱明文。
@@ -31,4 +32,4 @@
 
 - `docs/DOMAIN-MODEL.md`：`users` 新增 `mask_company_names`，新增 `deleted_accounts` 表，补 I20/I21、§7 与 §8。
 - API：`GET/PATCH /api/settings`、`GET /api/settings/outbound-preview`、`GET /api/settings/export`、`DELETE /api/settings/account`。
-- 08/10 上线后把报告与练习记录填进导出的两个空数组；03 的 ADR-0008「影响」一节的预览方式以本 ADR 为准。
+- 08/10 上线后把报告与练习记录填进导出的两个空数组；11 上线后再加 `study_plans` 并把 `schema_version` 升到 2。03 的 ADR-0008「影响」一节的预览方式以本 ADR 为准。
