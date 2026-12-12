@@ -2,8 +2,9 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
+import { fetchProgress } from '@/api/practice'
 import { fetchResumes } from '@/api/resumes'
-import type { Resume } from '@/api/types'
+import type { PracticeProgress, Resume } from '@/api/types'
 import SiteNav from '@/components/SiteNav.vue'
 import { useAuthStore } from '@/stores/auth'
 
@@ -14,6 +15,9 @@ const resumes = ref<Resume[]>([])
 const resumeLimit = ref<number | null>(null)
 const resumeLoading = ref(true)
 const resumeFailed = ref(false)
+
+const practice = ref<PracticeProgress | null>(null)
+const practiceFailed = ref(false)
 
 const now = new Date()
 const weekday = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][now.getDay()]
@@ -31,6 +35,12 @@ function formatDate(iso: string): string {
 
 const joinedAt = computed(() => (auth.user ? formatDate(auth.user.created_at) : '—'))
 
+const practiceWidth = computed(() => {
+  if (!practice.value || practice.value.target <= 0) return '0%'
+  const percent = Math.min(100, Math.round((practice.value.done / practice.value.target) * 100))
+  return `${percent}%`
+})
+
 async function signOut(): Promise<void> {
   await auth.logout()
   await router.replace({ name: 'login' })
@@ -46,6 +56,13 @@ onMounted(async () => {
     resumeFailed.value = true
   } finally {
     resumeLoading.value = false
+  }
+
+  try {
+    practice.value = await fetchProgress()
+  } catch {
+    // 刷题进度是辅助信息，读不到就不显示那一行，不要把整页变成错误态。
+    practiceFailed.value = true
   }
 })
 </script>
@@ -125,6 +142,24 @@ onMounted(async () => {
               <li><b>答 12 轮</b><span>4 个考核点，每个最多追问 3 层</span></li>
               <li><b>拿复盘</b><span>三个维度 + 引用原话 + 3 条改进动作</span></li>
             </ol>
+          </section>
+
+          <section v-if="!practiceFailed" class="note-card">
+            <p class="note-head">
+              <span>今日刷题</span>
+              <span>{{ practice?.done ?? 0 }} / {{ practice?.target ?? 3 }}</span>
+            </p>
+            <div class="practice-bar" :class="{ 'is-full': practice?.reached }">
+              <span :style="{ width: practiceWidth }" />
+            </div>
+            <p class="practice-copy">
+              <template v-if="practice && practice.remaining > 0">
+                还有 {{ practice.remaining }} 题就够今天的目标。
+              </template>
+              <template v-else-if="practice">今天的目标已经够了，想多练也不拦着。</template>
+              <template v-else>正在读取今天做了几题…</template>
+            </p>
+            <RouterLink class="text-link" to="/practice">去刷题 →</RouterLink>
           </section>
 
           <section class="note-card">
@@ -243,6 +278,30 @@ onMounted(async () => {
 
 .steps span {
   color: var(--muted);
+}
+
+.practice-bar {
+  height: 4px;
+  margin: 14px 0 10px;
+  background: var(--rule);
+}
+
+.practice-bar span {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+  transition: width 240ms ease;
+}
+
+.practice-bar.is-full span {
+  background: #4a7a4a;
+}
+
+.practice-copy {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.7;
 }
 
 .account {

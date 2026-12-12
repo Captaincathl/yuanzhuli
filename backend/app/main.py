@@ -10,12 +10,13 @@ from fastapi.staticfiles import StaticFiles
 from .api.auth import router as auth_router
 from .api.errors import app_error_handler, validation_error_handler
 from .api.jobs import router as jobs_router
+from .api.practice import router as practice_router
 from .api.resumes import router as resumes_router
 from .config import settings
 from .db import SessionLocal
 from .errors import AppError
 from .migrations import upgrade_head
-from .services import rubric
+from .services import practice, rubric
 
 
 @asynccontextmanager
@@ -24,6 +25,7 @@ async def lifespan(_app: FastAPI):
     upgrade_head()
     with SessionLocal() as db:
         rubric.ensure_bundled(db)  # 内置评分口径就位；幂等，已有的版本不重写
+        practice.ensure_bundled(db)  # 内置题库就位；同样幂等，只补缺的、改文案
     yield
 
 
@@ -49,6 +51,7 @@ app.add_exception_handler(RequestValidationError, validation_error_handler)
 app.include_router(auth_router, prefix=settings.api_prefix)
 app.include_router(resumes_router, prefix=settings.api_prefix)
 app.include_router(jobs_router, prefix=settings.api_prefix)
+app.include_router(practice_router, prefix=settings.api_prefix)
 
 
 @app.get(f"{settings.api_prefix}/health")

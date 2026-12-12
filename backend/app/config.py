@@ -41,6 +41,14 @@ class Settings(BaseSettings):
     free_daily_interviews: int = 2
     free_daily_questions: int = 20
 
+    # --- 刷题 ---
+    # 今日目标：PRD 的「每天 3 题」。它是展示用目标，不是罚站用的硬上限。
+    practice_daily_target: int = 3
+    practice_history_limit: int = 100
+
+    # --- 时区 --- 今日进度、每日出题都按这个时区切天（库里的时间一律是朴素 UTC）
+    app_timezone: str = "Asia/Shanghai"
+
     # --- 大模型：OpenAI 兼容协议 ---
     llm_provider: str = "deepseek"
     llm_base_url: str = "https://api.deepseek.com/v1"

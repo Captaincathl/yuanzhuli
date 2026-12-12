@@ -159,3 +159,46 @@ export interface JdDraft {
   error: string | null
 }
 
+export type QuestionDirection = 'backend' | 'frontend' | 'fullstack' | 'general'
+
+export type QuestionKind = 'bagu' | 'scenario'
+
+export type PracticeResult = 'known' | 'unknown'
+
+/** 题目本身。刻意没有 reference_points——要点是另一次请求，先答后看。 */
+export interface Question {
+  id: string
+  direction: QuestionDirection
+  kind: QuestionKind
+  difficulty: number
+  stem: string
+}
+
+export interface QuestionList {
+  items: Question[]
+  count: number
+  /** 上架题目总数：0 表示题库没铺满，不是筛不到 */
+  total: number
+}
+
+export interface PracticeRecord {
+  id: string
+  question_id: string
+  result: PracticeResult
+  created_at: string
+}
+
+export interface RecordedItem extends PracticeRecord {
+  stem: string
+  direction: QuestionDirection
+  kind: QuestionKind
+}
+
+export interface PracticeProgress {
+  date: string
+  done: number
+  target: number
+  remaining: number
+  reached: boolean
+}
+
