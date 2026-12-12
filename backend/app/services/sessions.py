@@ -213,13 +213,8 @@ def create_session(
     return _view(db, session)
 
 
-def get_session(
-    db: Session,
-    user_id: str,
-    session_id: str,
-    *,
-    now: datetime | None = None,
-) -> SessionView:
+def session_for(db: Session, user_id: str, session_id: str) -> InterviewSession:
+    """这一场会话；不是自己的就等于不存在（不泄露「有没有这一场」）。"""
     row = db.scalar(
         select(InterviewSession).where(
             InterviewSession.id == session_id,
@@ -228,6 +223,17 @@ def get_session(
     )
     if row is None:
         raise SessionNotFound()
+    return row
+
+
+def get_session(
+    db: Session,
+    user_id: str,
+    session_id: str,
+    *,
+    now: datetime | None = None,
+) -> SessionView:
+    row = session_for(db, user_id, session_id)
     _settle_time(db, row, now or utcnow())
     return _view(db, row)
 

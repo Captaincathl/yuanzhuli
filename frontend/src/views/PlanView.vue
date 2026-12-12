@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 import { messageOf } from '@/api/errors'
 import {
@@ -21,6 +21,7 @@ const notice = ref('')
 const creating = ref(false)
 const ticking = ref('')
 const route = useRoute()
+const router = useRouter()
 
 const today = computed<PlanDay | null>(() => snapshot.value?.today ?? null)
 const days = computed<PlanDay[]>(() => snapshot.value?.plan?.days ?? [])
@@ -77,6 +78,8 @@ onMounted(() => {
   const added = Number(route.query.added ?? 0)
   if (Number.isFinite(added) && added > 0) {
     notice.value = `已把这场的 ${added} 道薄弱题加进今天的任务，就是上面题单最后几道。`
+    // 清掉参数：刷新页面时不用再播一遍「已加入」
+    void router.replace({ name: 'plan' })
   }
   void load()
 })

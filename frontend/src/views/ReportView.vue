@@ -9,6 +9,7 @@ import {
   type ReportTurn,
 } from '@/api/reports'
 import { sessionErrorOf } from '@/api/sessions'
+import { labelOfDate } from '@/lib/display'
 
 const route = useRoute()
 const router = useRouter()
@@ -111,7 +112,9 @@ async function addToPlan(): Promise<void> {
       void router.push({ name: 'plan', query: { added: String(addition.added) } })
       return
     }
-    planNotice.value = '这份复盘已经加过了：今天这几道就是它带来的，不会重复添加。'
+    planNotice.value = addition.date
+      ? `这份复盘已经加过了（${labelOfDate(addition.date)}），不会再加第二批。`
+      : '这份复盘已经加过了，不会再加第二批。'
   } catch (failure) {
     planFailed.value = true
     planNotice.value = sessionErrorOf(failure).message

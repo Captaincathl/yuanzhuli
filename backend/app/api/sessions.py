@@ -204,10 +204,11 @@ class ReportOut(BaseModel):
 
 
 class PlanAdditionOut(BaseModel):
-    """一次「加入 7 天计划」：加了几道，以及是不是本来就加过了。"""
+    """一次「加入 7 天计划」：加了几道、落在哪天，以及是不是本来就加过了。"""
 
     added: int
     already: bool
+    date: str | None = None  # 这批题落在哪一天；「加过了」时是当初那一天
 
 
 def _turn_out(turn: Turn) -> TurnOut:
@@ -404,7 +405,11 @@ def get_report(session_id: str, user: CurrentUser, db: DbSession) -> ReportOut:
 def add_report_to_plan(session_id: str, user: CurrentUser, db: DbSession) -> PlanAdditionOut:
     """把这场复盘的薄弱题加进今天的任务：一份复盘只加一次，重复点击不会加第二批。"""
     addition = study_plan.add_from_report(db, user.id, session_id)
-    return PlanAdditionOut(added=addition.added, already=addition.already)
+    return PlanAdditionOut(
+        added=addition.added,
+        already=addition.already,
+        date=addition.day.date.isoformat() if addition.day is not None else None,
+    )
 
 
 @router.post("/{session_id}/answer")

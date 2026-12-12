@@ -18,7 +18,15 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select
 
 from app.clock import local_today
-from app.models import DebriefReport, InterviewSession, Question, StudyPlanAddition, User, new_id
+from app.models import (
+    DebriefReport,
+    InterviewSession,
+    Question,
+    StudyPlanAddition,
+    StudyPlanDay,
+    User,
+    new_id,
+)
 from app.services import practice, rubric, study_plan
 from app.services.sessions import SessionNotFound
 
@@ -203,6 +211,31 @@ def test_adding_still_lands_on_today_after_the_window_rotates(db) -> None:
     assert addition.day.date == local_today(later)
 
 
+def test_adding_on_the_last_day_does_not_duplicate_the_next_window(db) -> None:
+    """轮换当天：今天这一行留在旧计划里，新一期已经排到明天起——补的题不该和新一期撞车。"""
+    user_id = _user(db)
+    _more_bagu(db, 20)
+    first = study_plan.create_plan(db, user_id, now=NOW)
+    last_day = NOW + timedelta(days=7)
+    task = study_plan.materialize_today(db, user_id, now=last_day)  # 今天 = 旧计划的第 7 天
+    # 旧窗口的题标成「会」：新一期会挑另一批，两期的题单不再重合
+    for day in first.days:
+        for question in day.questions:
+            practice.record_result(db, user_id, question.id, "known", now=last_day)
+    session_id = _report(db, user_id, WEAK_TECHNICAL)
+    rotated = study_plan.create_plan(db, user_id, now=last_day)
+    scheduled = {question.id for day in rotated.days for question in day.questions}
+
+    addition = study_plan.add_from_report(db, user_id, session_id, now=last_day)
+
+    assert addition.day is not None and task is not None
+    added = {question.id for question in addition.day.questions} - {
+        question.id for question in task.questions
+    }
+    assert added
+    assert added.isdisjoint(scheduled)
+
+
 # --- 加不成的三种情况 -----------------------------------------------------
 
 
@@ -237,6 +270,9 @@ def test_an_empty_question_bank_is_refused_with_a_reason(db) -> None:
     with pytest.raises(study_plan.NoQuestionsToAdd):
         study_plan.add_from_report(db, user_id, session_id, now=NOW)
 
+    # 加不成不该在库里留下东西：没有计划、没有空行、没有凭据
+    assert study_plan.plan_for(db, user_id, now=NOW) is None
+    assert db.scalar(select(func.count()).select_from(StudyPlanDay)) == 0
     assert db.scalar(select(func.count()).select_from(StudyPlanAddition)) == 0
 
 
@@ -276,10 +312,11 @@ def test_report_plan_endpoint_feeds_todays_task_once(client: TestClient, db) -> 
     first = client.post(f"/api/sessions/{session_id}/report/plan", headers=_headers(token))
     second = client.post(f"/api/sessions/{session_id}/report/plan", headers=_headers(token))
 
+    today = practice.local_today().isoformat()
     assert first.status_code == 200, first.text
-    assert first.json() == {"added": 3, "already": False}
+    assert first.json() == {"added": 3, "already": False, "date": today}
     assert second.status_code == 200, second.text
-    assert second.json() == {"added": 0, "already": True}
+    assert second.json() == {"added": 0, "already": True, "date": today}
     # 工作台的「今日任务」当天就能看到：它读的是同一个快照
     snapshot = client.get("/api/practice/plan", headers=_headers(token)).json()
     assert snapshot["today"] is not None

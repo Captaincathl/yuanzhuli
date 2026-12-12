@@ -96,6 +96,8 @@ export async function fetchReport(sessionId: string): Promise<DebriefReport> {
 export interface PlanAddition {
   added: number
   already: boolean
+  /** 这批题落在哪一天；「加过了」时是当初那一天，取不到就是 null。 */
+  date: string | null
 }
 
 /**
