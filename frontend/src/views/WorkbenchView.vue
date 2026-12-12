@@ -30,6 +30,7 @@ const starting = ref(false)
 const startError = ref('')
 
 const ongoing = ref<InterviewSession[]>([])
+const recent = ref<InterviewSession[]>([])
 const quota = ref<QuotaSnapshot | null>(null)
 
 const now = new Date()
@@ -119,6 +120,7 @@ onMounted(async () => {
     resumes.value = resumeListing.items
     jobs.value = jobListing.items
     ongoing.value = overview.ongoing
+    recent.value = overview.recent
     quota.value = overview.quota
     const preferred = resumes.value.find((item) => item.is_default) ?? resumes.value[0]
     resumeId.value = preferred?.id ?? ''
@@ -246,6 +248,26 @@ onMounted(async () => {
               </li>
             </ul>
             <p v-else class="fine ongoing-empty">没有挂起的场次。中断面试后，这里会出现「继续第 N 轮」。</p>
+          </section>
+
+          <section class="note-card">
+            <p class="note-head">
+              <span>最近完成</span><span>{{ recent.length }} 场</span>
+            </p>
+            <ul v-if="recent.length" class="ongoing-list">
+              <li v-for="item in recent.slice(0, 3)" :key="item.id">
+                <RouterLink class="ongoing-link" :to="{ name: 'report', params: { id: item.id } }">
+                  <span class="ongoing-title">看复盘 · {{ sessionJobLabel(item) }}</span>
+                  <span class="ongoing-meta">
+                    已答 {{ item.rounds_used }} 轮 · {{ formatDate(item.ended_at ?? item.started_at) }}
+                  </span>
+                  <span v-if="item.incomplete" class="ongoing-meta">按未完成收尾，结论仍然可看</span>
+                </RouterLink>
+              </li>
+            </ul>
+            <p v-else class="fine ongoing-empty">
+              结束一场面试后，这里会出现可回看的复盘报告。
+            </p>
           </section>
 
           <section class="note-card">

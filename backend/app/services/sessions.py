@@ -23,6 +23,7 @@ from ..config import settings
 from ..errors import AppError
 from ..models import (
     AssessmentPoint,
+    DebriefReport,
     InterviewSession,
     JobProfile,
     ResumeProfile,
@@ -31,15 +32,16 @@ from ..models import (
     utcnow,
 )
 from ..security import crypto
+from . import debrief, quota, resume_content
 from . import interview_engine as engine
 from . import jobs as job_service
-from . import quota, resume_content
 from . import resumes as resume_service
 from . import rubric as rubric_service
 
 logger = logging.getLogger("app.sessions")
 
 SESSION_TTL = engine.SESSION_TTL
+
 
 
 class SessionNotFound(AppError):
@@ -53,6 +55,25 @@ class SessionNotFound(AppError):
 class SessionStartInvalid(AppError):
     status_code = 422
     code = "invalid_session_start"
+
+
+class ReportNotReady(AppError):
+    status_code = 409
+    code = "report_not_ready"
+
+    def __init__(self, remaining_rounds: int = 0) -> None:
+        message = "这场面试还没结束，先答完再来看复盘。"
+        if remaining_rounds > 0:
+            message = f"这场还没答满，还差 {remaining_rounds} 轮才能结束并生成复盘。"
+        super().__init__(message, extra={"remaining_rounds": remaining_rounds})
+
+
+class ReportUnavailable(AppError):
+    status_code = 409
+    code = "report_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__("这一场没有答满下限，已按放弃处理，没有复盘报告")
 
 
 @dataclass(frozen=True)
@@ -79,10 +100,22 @@ class HintView:
     hint: str
 
 
+@dataclass(frozen=True)
+class ReportView:
+    session: InterviewSession
+    payload: dict[str, object]
+
+
 def default_port() -> engine.InterviewPort:
     from .interview_llm import InterviewLLMPort
 
     return InterviewLLMPort()
+
+
+def default_debrief_port() -> debrief.Narrator:
+    from .debrief_llm import DebriefLLMPort
+
+    return DebriefLLMPort()
 
 
 def create_session(
@@ -389,6 +422,97 @@ def end_session(
     view.session.last_activity_at = moment
     db.commit()
     return _view(db, view.session)
+
+
+def recent_sessions(
+    db: Session,
+    user_id: str,
+    *,
+    limit: int = 5,
+    now: datetime | None = None,
+) -> list[SessionView]:
+    """工作台的「最近完成」：只列已结束的场次，报告可回看。"""
+    moment = now or utcnow()
+    rows = list(
+        db.scalars(
+            select(InterviewSession)
+            .where(
+                InterviewSession.user_id == user_id,
+                InterviewSession.status == "finished",
+            )
+            .order_by(InterviewSession.ended_at.desc())
+            .limit(limit)
+        )
+    )
+    views: list[SessionView] = []
+    for row in rows:
+        _settle_time(db, row, moment)
+        if row.status == "finished":
+            views.append(_view(db, row))
+    return views
+
+
+def report_session(
+    db: Session,
+    user_id: str,
+    session_id: str,
+    *,
+    now: datetime | None = None,
+    port: debrief.Narrator | None = None,
+) -> ReportView:
+    """生成或回看一场面试的复盘报告。
+
+    报告只在会话结束后才有；确定性部分（分数、覆盖、证据、信息不足）每次都能重算，
+    模型只写人话。已经生成过模型叙述的报告直接复用，不再花模型调用；只有基础结论的
+    报告会在下次回看时重试一次叙述，模型恢复后自动升级。
+    """
+    moment = now or utcnow()
+    view = get_session(db, user_id, session_id, now=moment)
+    session = view.session
+    if session.status == "ongoing":
+        raise ReportNotReady(max(session.min_rounds - session.rounds_used, 0))
+    if session.status == "abandoned":
+        raise ReportUnavailable()
+
+    row = db.scalar(select(DebriefReport).where(DebriefReport.session_id == session.id))
+    if row is not None and row.status == "model":
+        return ReportView(session=session, payload=row.payload)
+
+    base = debrief.build_report(
+        session=session,
+        points=view.points,
+        turns=view.turns,
+        generated_at=moment,
+    )
+    payload = debrief.to_payload(base)
+    selected = port or default_debrief_port()
+    try:
+        narrative = selected.narrate(report=base, job=_job_context(session.job_snapshot))
+    except AppError as exc:
+        # 模型不可用不挡报告：基础结论照出，下次回看再补人话。
+        logger.warning("复盘叙述降级 session=%s code=%s", session.id, exc.code)
+    except Exception:
+        logger.exception("复盘叙述失败 session=%s", session.id)
+    else:
+        payload = debrief.to_payload(debrief.apply_narrative(base, narrative))
+
+    source = str(payload["narrative_source"])
+    if row is None:
+        row = DebriefReport(
+            id=new_id(),
+            session_id=session.id,
+            scoring_version=session.scoring_version,
+            status=source,
+            payload=payload,
+            generated_at=moment,
+        )
+        db.add(row)
+    else:
+        row.status = source
+        row.payload = payload
+        row.generated_at = moment
+    db.commit()
+    return ReportView(session=session, payload=payload)
 
 
 def expire_stale_sessions(db: Session, *, now: datetime | None = None) -> int:

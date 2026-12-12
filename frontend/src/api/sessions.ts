@@ -75,6 +75,7 @@ export interface InterviewSession {
 
 export interface SessionOverview {
   ongoing: InterviewSession[]
+  recent: InterviewSession[]
   quota: QuotaSnapshot
 }
 

@@ -25,6 +25,11 @@ const routes = [
     component: () => import('@/views/JobsView.vue'),
   },
   {
+    path: '/sessions/:id/report',
+    name: 'report',
+    component: () => import('@/views/ReportView.vue'),
+  },
+  {
     path: '/sessions/:id',
     name: 'interview',
     component: () => import('@/views/InterviewRoomView.vue'),

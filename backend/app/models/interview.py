@@ -155,6 +155,35 @@ class Turn(Base):
     )
 
 
+class DebriefReport(Base):
+    """复盘报告的缓存：报告从轮次重算一次就落库，回看不再花模型调用。
+
+    `payload` 是报告的唯一形状（`app.services.debrief.to_payload`），`status` 只记叙述
+    来源：`model` 表示人话已生成，`basic` 表示模型不可用时的基础结论，下次回看会重试。
+    """
+
+    __tablename__ = "debrief_reports"
+    __table_args__ = (
+        CheckConstraint("status IN ('basic','model')", name="ck_report_status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    session_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("interview_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    scoring_version: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, default="basic", server_default="basic"
+    )
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    generated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utcnow, server_default=_ROW_CREATED_AT
+    )
+
+
 class QuotaDay(Base):
     __tablename__ = "quota_days"
     __table_args__ = (
@@ -174,4 +203,4 @@ class QuotaDay(Base):
     )
 
 
-__all__ = ["AssessmentPoint", "InterviewSession", "QuotaDay", "Turn"]
+__all__ = ["AssessmentPoint", "DebriefReport", "InterviewSession", "QuotaDay", "Turn"]

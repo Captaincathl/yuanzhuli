@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, field_serializer
 
 from ..db import SessionLocal
 from ..errors import AppError
-from ..models import Turn
+from ..models import InterviewSession, Turn
 from ..services import interview_engine, quota
 from ..services import sessions as session_service
 from .deps import CurrentUser, DbSession
@@ -108,7 +108,99 @@ class HintOut(BaseModel):
 
 class OverviewOut(BaseModel):
     ongoing: list[SessionOut]
+    recent: list[SessionOut]
     quota: dict[str, object]
+
+
+class ReportEvidenceOut(BaseModel):
+    round: int
+    quote: str
+    question: str
+
+
+class ReportDimensionOut(BaseModel):
+    dimension: str
+    label: str
+    score: float | None
+    turn_count: int
+    insufficient: bool
+    conclusion: str
+    evidence: list[ReportEvidenceOut]
+
+
+class ReportTotalOut(BaseModel):
+    score: float | None
+    dimension_count: int
+    note: str
+
+
+class ReportCoverageOut(BaseModel):
+    idx: int
+    label: str
+    dimension: str
+    dimension_label: str
+    rounds: int
+    layers_used: int
+    target_layers: int
+    resolved: bool
+
+
+class ReportInsufficientTurnOut(BaseModel):
+    round: int
+    question: str
+    reason: str
+    note: str
+
+
+class ReportTurnOut(BaseModel):
+    round: int
+    question: str
+    answer: str
+    quality: str
+    dimension: str | None
+    score: int | None
+    structure_score: int | None
+    evidence: list[str]
+    insufficient: bool
+    comment: str
+
+
+class ReportSessionOut(BaseModel):
+    id: str
+    mode: str
+    strength: str
+    status: str
+    rounds_used: int
+    round_budget: int
+    min_rounds: int
+    scoring_version: str
+    incomplete: bool
+    started_at: datetime
+    ended_at: datetime | None
+    resume: dict[str, object] | None
+    job: dict[str, object]
+
+    @field_serializer("started_at", "ended_at")
+    def _serialize_moment(self, value: datetime | None) -> str | None:
+        if value is None:
+            return None
+        return value.replace(tzinfo=UTC).isoformat()
+
+
+class ReportOut(BaseModel):
+    session: ReportSessionOut
+    scoring_version: str
+    session_status: str
+    incomplete: bool
+    narrative_source: str
+    generated_at: str
+    total: ReportTotalOut
+    dimensions: list[ReportDimensionOut]
+    coverage: list[ReportCoverageOut]
+    insufficient_turns: list[ReportInsufficientTurnOut]
+    turns: list[ReportTurnOut]
+    actions: list[str]
+    weak_dimensions: list[str]
 
 
 def _turn_out(turn: Turn) -> TurnOut:
@@ -163,6 +255,28 @@ def _session_out(db: DbSession, user_id: str, view: session_service.SessionView)
         job=session_service.job_snapshot_view(session.job_snapshot),
         quota=quota.quota_snapshot(db, user_id),
     )
+
+
+def _report_session_out(session: InterviewSession) -> ReportSessionOut:
+    return ReportSessionOut(
+        id=session.id,
+        mode=session.mode,
+        strength=interview_engine.strength_for_budget(session.round_budget),
+        status=session.status,
+        rounds_used=session.rounds_used,
+        round_budget=session.round_budget,
+        min_rounds=session.min_rounds,
+        scoring_version=session.scoring_version,
+        incomplete=bool(session.incomplete),
+        started_at=session.started_at,
+        ended_at=session.ended_at,
+        resume=session_service.resume_snapshot_view(session.resume_snapshot),
+        job=session_service.job_snapshot_view(session.job_snapshot),
+    )
+
+
+def _report_out(view: session_service.ReportView) -> ReportOut:
+    return ReportOut(session=_report_session_out(view.session), **view.payload)
 
 
 def _event(name: str, payload: dict[str, object]) -> str:
@@ -245,6 +359,10 @@ def overview(user: CurrentUser, db: DbSession) -> OverviewOut:
             _session_out(db, user.id, view)
             for view in session_service.ongoing_sessions(db, user.id)
         ],
+        recent=[
+            _session_out(db, user.id, view)
+            for view in session_service.recent_sessions(db, user.id)
+        ],
         quota=quota.quota_snapshot(db, user.id),
     )
 
@@ -267,6 +385,12 @@ def start_session(payload: StartIn, user: CurrentUser, db: DbSession) -> Session
 @router.get("/{session_id}", response_model=SessionOut)
 def get_session(session_id: str, user: CurrentUser, db: DbSession) -> SessionOut:
     return _session_out(db, user.id, session_service.get_session(db, user.id, session_id))
+
+
+@router.get("/{session_id}/report", response_model=ReportOut)
+def get_report(session_id: str, user: CurrentUser, db: DbSession) -> ReportOut:
+    """复盘报告：第一次请求生成并落库，之后回看直接读缓存。"""
+    return _report_out(session_service.report_session(db, user.id, session_id))
 
 
 @router.post("/{session_id}/answer")

@@ -381,11 +381,19 @@ onBeforeUnmount(() => {
           </div>
           <div v-else class="question-finished">
             <h2>这一场已经结束。</h2>
-            <p v-if="session.incomplete">本场按未完成收尾：已答 {{ session.rounds_used }} 轮。</p>
-            <p v-else>已答满 {{ session.rounds_used }} 轮，复盘报告在下一张票里生成。</p>
-            <button class="btn-primary compact-button" type="button" @click="backToWorkbench">
-              回到工作台
-            </button>
+            <p v-if="session.incomplete">本场按未完成收尾：已答 {{ session.rounds_used }} 轮，复盘报告仍可看。</p>
+            <p v-else>已答满 {{ session.rounds_used }} 轮，复盘报告已经可以看了。</p>
+            <div class="finish-actions">
+              <RouterLink
+                class="btn-primary compact-button"
+                :to="{ name: 'report', params: { id: sessionId } }"
+              >
+                <span>看复盘报告</span><span>→</span>
+              </RouterLink>
+              <button class="text-button" type="button" @click="backToWorkbench">
+                回到工作台
+              </button>
+            </div>
           </div>
         </div>
 
@@ -467,7 +475,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-if="confirmEnd" class="confirm-strip">
-          <p>结束后本场不能再答；复盘报告在下一张票里生成。</p>
+          <p>结束后本场不能再答；复盘报告会立刻生成，已答内容不会丢。</p>
           <div class="confirm-actions">
             <button class="text-button" type="button" @click="confirmEnd = false">继续答</button>
             <button class="ghost-button danger" type="button" :disabled="endBusy" @click="finishNow">
@@ -724,6 +732,19 @@ onBeforeUnmount(() => {
   font-family: var(--serif);
   font-size: 22px;
   font-weight: 500;
+}
+
+.finish-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+  margin-top: 14px;
+}
+
+a.btn-primary {
+  color: var(--paper);
+  text-decoration: none;
 }
 
 .compact-button {

@@ -78,6 +78,18 @@ def test_interview_tables_have_the_engine_columns() -> None:
     assert {"score", "structure_score", "evidence", "insufficient", "quality"} <= turn_columns
 
 
+def test_debrief_reports_table_caches_the_report_payload() -> None:
+    database_url = temp_database_url("report-columns")
+
+    command.upgrade(alembic_config(database_url), "head")
+
+    columns = {
+        column["name"]
+        for column in inspect(create_engine(database_url)).get_columns("debrief_reports")
+    }
+    assert {"session_id", "scoring_version", "status", "payload", "generated_at"} <= columns
+
+
 def test_upgrade_head_is_repeatable() -> None:
     database_url = temp_database_url("repeat")
     config = alembic_config(database_url)
