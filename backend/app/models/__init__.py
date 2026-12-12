@@ -4,6 +4,7 @@ from .auth import DeletedAccount, Identity, LoginCode, RefreshToken, User
 from .base import new_id, utcnow
 from .interview import AssessmentPoint, DebriefReport, InterviewSession, QuotaDay, Turn
 from .job import JobProfile
+from .question import PracticeRecord, Question
 from .resume import ResumeProfile
 from .rubric import RubricAnchor, RubricVersion
 
@@ -15,6 +16,8 @@ __all__ = [
     "InterviewSession",
     "JobProfile",
     "LoginCode",
+    "PracticeRecord",
+    "Question",
     "QuotaDay",
     "RefreshToken",
     "ResumeProfile",

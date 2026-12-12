@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 
 import { messageOf } from '@/api/errors'
 import { fetchJobs } from '@/api/jobs'
+import { fetchProgress } from '@/api/practice'
 import { fetchResumes } from '@/api/resumes'
 import {
   fetchOverview,
@@ -12,7 +13,7 @@ import {
   type InterviewSession,
   type QuotaSnapshot,
 } from '@/api/sessions'
-import type { Job, Resume } from '@/api/types'
+import type { Job, PracticeProgress, Resume } from '@/api/types'
 import SiteNav from '@/components/SiteNav.vue'
 import { useAuthStore } from '@/stores/auth'
 
@@ -33,9 +34,26 @@ const ongoing = ref<InterviewSession[]>([])
 const recent = ref<InterviewSession[]>([])
 const quota = ref<QuotaSnapshot | null>(null)
 
+const practice = ref<PracticeProgress | null>(null)
+const practiceFailed = ref(false)
+const practiceTarget = computed(() => practice.value?.target ?? 3)
+
 const now = new Date()
-const weekday = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][now.getDay()]
-const dateLabel = `${now.getFullYear()} 年 ${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${weekday}`
+const browserWeekday = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+const browserDateLabel = `${now.getFullYear()} 年 ${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${browserWeekday[now.getDay()]}`
+
+/** 服务端按应用时区算出的日期优先：否则浏览器时区与后端不同时，页面会差一天。 */
+function labelOfDate(iso: string): string | null {
+  const parts = iso.split('-').map(Number)
+  if (parts.length !== 3 || parts.some((part) => !Number.isInteger(part))) return null
+  const [year, month, day] = parts
+  const weekday = browserWeekday[new Date(Date.UTC(year, month - 1, day)).getUTCDay()]
+  return `${year} 年 ${month} 月 ${day} 日 · ${weekday}`
+}
+
+const dateLabel = computed(
+  () => (practice.value ? labelOfDate(practice.value.date) : null) ?? browserDateLabel,
+)
 
 const selectedResume = computed(
   () => resumes.value.find((item) => item.id === resumeId.value) ?? null,
@@ -58,6 +76,12 @@ const quotaText = computed(() => {
     ? ''
     : ` · 明天 ${String(reset.getHours()).padStart(2, '0')}:00 重置`
   return `今日还剩 ${quota.value.remaining} / ${quota.value.limit} 场${resetHint}`
+})
+
+const practiceWidth = computed(() => {
+  if (!practice.value || practice.value.target <= 0) return '0%'
+  const percent = Math.min(100, Math.round((practice.value.done / practice.value.target) * 100))
+  return `${percent}%`
 })
 
 function remainingDays(expiresAt: string): number {
@@ -130,6 +154,13 @@ onMounted(async () => {
     loadFailed.value = true
   } finally {
     loading.value = false
+  }
+
+  try {
+    practice.value = await fetchProgress()
+  } catch {
+    // 刷题进度是辅助信息，读不到就不显示那一行，不要把整页变成错误态。
+    practiceFailed.value = true
   }
 })
 </script>
@@ -282,6 +313,24 @@ onMounted(async () => {
               <li><b>答 12 轮</b><span>4 个考核点，每个最多追问 3 层</span></li>
               <li><b>拿复盘</b><span>三个维度 + 引用原话 + 3 条改进动作</span></li>
             </ol>
+          </section>
+
+          <section v-if="!practiceFailed" class="note-card">
+            <p class="note-head">
+              <span>今日刷题</span>
+              <span>{{ practice?.done ?? 0 }} / {{ practiceTarget }}</span>
+            </p>
+            <div class="practice-bar" :class="{ 'is-full': practice?.reached }">
+              <span :style="{ width: practiceWidth }" />
+            </div>
+            <p class="practice-copy">
+              <template v-if="practice && practice.remaining > 0">
+                还有 {{ practice.remaining }} 题就够今天的目标。
+              </template>
+              <template v-else-if="practice">今天的目标已经够了，想多练也不拦着。</template>
+              <template v-else>正在读取今天做了几题…</template>
+            </p>
+            <RouterLink class="text-link" to="/practice">去刷题 →</RouterLink>
           </section>
 
           <section class="note-card">
@@ -475,6 +524,30 @@ onMounted(async () => {
 
 .steps span {
   color: var(--muted);
+}
+
+.practice-bar {
+  height: 4px;
+  margin: 14px 0 10px;
+  background: var(--rule);
+}
+
+.practice-bar span {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+  transition: width 240ms ease;
+}
+
+.practice-bar.is-full span {
+  background: #4a7a4a;
+}
+
+.practice-copy {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.7;
 }
 
 .account {

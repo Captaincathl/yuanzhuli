@@ -36,6 +36,8 @@ atexit.register(shutil.rmtree, _RUN_DIR, ignore_errors=True)
 # 每条用例之后清空的业务表。按外键依赖排序：先子表后父表。
 _CLEANED_TABLES = (
     "debrief_reports",
+    "practice_records",
+    "questions",
     "turns",
     "assessment_points",
     "interview_sessions",
